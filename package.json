@@ -40,6 +40,7 @@
         "mutate:plugins": "stryker run tooling/stryker/plugins.mjs",
         "mutate:memory": "stryker run tooling/stryker/memory.mjs",
         "mutate:otel": "stryker run tooling/stryker/otel.mjs",
+        "mutate:docs-seo": "stryker run tooling/stryker/docs-seo.mjs",
         "mutate:replication": "stryker run tooling/stryker/replication.mjs",
         "mutate:collections": "stryker run tooling/stryker/collections.mjs",
         "mutate:datastore": "stryker run tooling/stryker/datastore.mjs",

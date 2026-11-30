@@ -1,5 +1,6 @@
 ---
 title: Integrations
+description: "Connect Routier to your stack: storage plugins, React, Vue, Svelte, Solid, Angular, Lit, TanStack Query, devtools, replication, files and encryption."
 ---
 
 # Integrations

@@ -1,5 +1,6 @@
 ---
 title: SQLite Case Folding
+description: "Why a toLowerCase() filter runs in memory on SQLite and Turso, what it costs, and how to make the query fast again."
 ---
 
 # Why my `.toLowerCase()` filter misses rows on SQLite

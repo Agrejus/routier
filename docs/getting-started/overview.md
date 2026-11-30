@@ -1,5 +1,6 @@
 ---
 title: Getting Started
+description: "Start here to set up Routier: what you need, what you will learn, and which path to take for your app."
 ---
 
 # Getting Started with Routier

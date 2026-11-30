@@ -98,6 +98,12 @@ module.exports = {
         },
         {
             ...base,
+            displayName: 'docs',
+            testMatch: ['<rootDir>/docs/.vitepress/**/*.test.ts'],
+            modulePathIgnorePatterns: [...base.modulePathIgnorePatterns, '<rootDir>/docs/.vitepress/dist'],
+        },
+        {
+            ...base,
             displayName: 'playground',
             testMatch: ['<rootDir>/examples/playground/src/**/*.test.ts'],
         },

@@ -1,6 +1,7 @@
 ---
 title: Files and Encryption
 search: false
+description: "Files and encryption are separate Routier features. Find the guides for blob storage with s.file() and for AES-GCM property encryption."
 ---
 
 # Files and Encryption

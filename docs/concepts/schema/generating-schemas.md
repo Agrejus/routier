@@ -1,5 +1,6 @@
 ---
 title: Generating Schemas
+description: "Use the Routier CLI to build schema functions ahead of time, so your app runs under a Content-Security-Policy without unsafe-eval."
 ---
 
 # Generating Schemas
