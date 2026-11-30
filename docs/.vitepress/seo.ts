@@ -1,6 +1,7 @@
-import type { HeadConfig } from "vitepress";
 import { apiReferenceMeta } from "./seo-api-reference";
 import { summarizeMarkdown } from "./seo-summary";
+
+export type HeadConfig = [string, Record<string, string>] | [string, Record<string, string>, string];
 
 type SeoFrontmatter = {
   title?: string;

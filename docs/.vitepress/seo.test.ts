@@ -1,5 +1,4 @@
-import type { HeadConfig } from "vitepress";
-import { isIndexable, type SeoPage, seoPageData, siteHead } from "./seo";
+import { type HeadConfig, isIndexable, type SeoPage, seoPageData, siteHead } from "./seo";
 
 const SITE_DESCRIPTION =
   "Routier is a TypeScript data layer for front-end apps: schemas, live queries, optimistic mutations, and swappable storage plugins for IndexedDB, SQLite, PostgreSQL and more.";
