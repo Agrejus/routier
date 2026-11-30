@@ -1,5 +1,6 @@
 ---
 title: Configuring Collections
+description: "Configure a Routier collection: pick a change-tracking mode, add builder features like scope and soft delete, and set store-wide options."
 ---
 
 # Configuring Collections

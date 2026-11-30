@@ -1,5 +1,6 @@
 ---
 title: Debug Logging
+description: "Control Routier log output for queries, sync, hydration and errors. Set the level, and turn logging on or off at runtime."
 ---
 
 # Debug Logging

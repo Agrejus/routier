@@ -1,8 +1,11 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { defineConfig } from "vitepress";
 import sidebar from "./sidebar.json";
-import { isIndexable, pageHead, SITE_DESCRIPTION, SITE_NAME, SITE_URL, siteHead } from "./seo";
+import { isIndexable, seoPageData, SITE_DESCRIPTION, SITE_NAME, SITE_URL, siteHead } from "./seo";
 
 export default defineConfig({
+  lang: "en-US",
   title: SITE_NAME,
   description: SITE_DESCRIPTION,
   cleanUrls: true,
@@ -19,12 +22,8 @@ export default defineConfig({
   // VitePress reports them even though they are absent from the generated Markdown.
   ignoreDeadLinks: [/^\.\/index$/, /^\.\/type-aliases\/index$/],
   head: siteHead(),
-  transformPageData: (pageData) => {
-    pageData.frontmatter.head = [
-      ...(pageData.frontmatter.head ?? []),
-      ...pageHead(pageData),
-    ];
-  },
+  transformPageData: (pageData, { siteConfig }) =>
+    seoPageData(pageData, readFileSync(join(siteConfig.srcDir, pageData.filePath), "utf8")),
   themeConfig: {
     logo: "/routier.svg",
     nav: [

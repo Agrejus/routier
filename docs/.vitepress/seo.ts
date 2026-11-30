@@ -1,16 +1,26 @@
-import type { HeadConfig } from "vitepress";
+import { apiReferenceMeta } from "./seo-api-reference";
+import { summarizeMarkdown } from "./seo-summary";
+
+export type HeadConfig = [string, Record<string, string>] | [string, Record<string, string>, string];
 
 type SeoFrontmatter = {
   title?: string;
-  titleTemplate?: string;
+  titleTemplate?: string | boolean;
   description?: string;
   head?: HeadConfig[];
 };
 
-type SeoPage = {
+export type SeoPage = {
   relativePath: string;
-  title?: string;
-  description?: string;
+  title: string;
+  description: string;
+  lastUpdated?: number;
+  frontmatter: SeoFrontmatter;
+};
+
+type SeoPageData = {
+  title: string;
+  description: string;
   frontmatter: SeoFrontmatter;
 };
 
@@ -23,81 +33,110 @@ export const SITE_DESCRIPTION =
 
 const OG_IMAGE = `${SITE_URL}/og-image.png`;
 
-const UNINDEXED_PATHS = ["README", "CONTRIBUTING", "mutation-backlog", "known-issues"];
+const UNINDEXED_PAGE = /^(README|CONTRIBUTING|mutation-backlog|known-issues)(\.md)?$/;
 
-const normalizePath = (path: string): string => path.replace(/^\//, "").replace(/\/$/, "");
+const canonicalUrl = (relativePath: string): string =>
+  `${SITE_URL}/${relativePath.replace(/(^|\/)index\.md/, "$1").replace(/\.md/, "")}`;
 
-export const canonicalUrl = (relativePath: string): string => {
-  const path = relativePath.replace(/(^|\/)index\.md$/, "$1").replace(/\.md$/, "");
+export const isIndexable = (path: string): boolean => !UNINDEXED_PAGE.test(path);
 
-  return path.length === 0 ? `${SITE_URL}/` : `${SITE_URL}/${path}`;
-};
-
-export const isIndexable = (pathOrUrl: string): boolean => {
-  const path = normalizePath(pathOrUrl.replace(SITE_URL, ""));
-  const segments = path.split("/").map((segment) => segment.replace(/\.(md|html)$/, ""));
-
-  return !segments.some((segment) => UNINDEXED_PATHS.includes(segment));
-};
+const jsonLd = (data: Record<string, string | undefined | Record<string, string>>): HeadConfig => [
+  "script",
+  { type: "application/ld+json" },
+  JSON.stringify({ "@context": "https://schema.org", ...data }),
+];
 
 export const siteHead = (): HeadConfig[] => [
   ["link", { rel: "icon", type: "image/svg+xml", href: "/routier.svg" }],
   ["meta", { name: "theme-color", content: "#00bfa6" }],
-  ["meta", { property: "og:type", content: "website" }],
   ["meta", { property: "og:site_name", content: SITE_NAME }],
+  ["meta", { property: "og:locale", content: "en_US" }],
   ["meta", { property: "og:image", content: OG_IMAGE }],
   ["meta", { property: "og:image:width", content: "1200" }],
   ["meta", { property: "og:image:height", content: "630" }],
-  [
-    "meta",
-    { property: "og:image:alt", content: "Routier — reactive data for any datastore" },
-  ],
+  ["meta", { property: "og:image:alt", content: "Routier — reactive data for any datastore" }],
   ["meta", { name: "twitter:card", content: "summary_large_image" }],
   ["meta", { name: "twitter:image", content: OG_IMAGE }],
-  [
-    "script",
-    { type: "application/ld+json" },
-    JSON.stringify({
-      "@context": "https://schema.org",
-      "@type": "SoftwareSourceCode",
-      name: SITE_NAME,
-      description: SITE_DESCRIPTION,
-      url: SITE_URL,
-      codeRepository: "https://github.com/Agrejus/routier",
-      programmingLanguage: "TypeScript",
-      license: "https://opensource.org/licenses/MIT",
-    }),
-  ],
+  jsonLd({
+    "@type": "SoftwareSourceCode",
+    name: SITE_NAME,
+    description: SITE_DESCRIPTION,
+    url: SITE_URL,
+    codeRepository: "https://github.com/Agrejus/routier",
+    programmingLanguage: "TypeScript",
+    license: "https://opensource.org/licenses/MIT",
+  }),
 ];
 
 const socialTitle = (page: SeoPage): string => {
-  const title = page.frontmatter.title ?? page.title ?? SITE_NAME;
   const template = page.frontmatter.titleTemplate;
 
-  if (template != null) {
-    return `${title} | ${template}`;
+  if (typeof template === "string") {
+    return `${page.title} | ${template}`;
   }
 
-  return title === SITE_NAME ? title : `${title} | ${SITE_NAME}`;
+  return page.title === SITE_NAME ? page.title : `${page.title} | ${SITE_NAME}`;
 };
 
-export const pageHead = (page: SeoPage): HeadConfig[] => {
+const isHome = (page: SeoPage): boolean => page.relativePath === "index.md";
+
+const articleHead = (page: SeoPage, url: string): HeadConfig[] => {
+  const modified = page.lastUpdated == null ? undefined : new Date(page.lastUpdated).toISOString();
+  const article = jsonLd({
+    "@type": "TechArticle",
+    headline: page.title,
+    description: page.description,
+    url,
+    image: OG_IMAGE,
+    inLanguage: "en",
+    isPartOf: { "@type": "WebSite", name: SITE_NAME, url: SITE_URL },
+    dateModified: modified,
+  });
+
+  return modified == null
+    ? [article]
+    : [["meta", { property: "article:modified_time", content: modified }], article];
+};
+
+const pageHead = (page: SeoPage): HeadConfig[] => {
   const url = canonicalUrl(page.relativePath);
   const title = socialTitle(page);
-  const description = page.frontmatter.description ?? page.description ?? SITE_DESCRIPTION;
 
   const head: HeadConfig[] = [
     ["link", { rel: "canonical", href: url }],
+    ["meta", { property: "og:type", content: isHome(page) ? "website" : "article" }],
     ["meta", { property: "og:url", content: url }],
     ["meta", { property: "og:title", content: title }],
-    ["meta", { property: "og:description", content: description }],
+    ["meta", { property: "og:description", content: page.description }],
     ["meta", { name: "twitter:title", content: title }],
-    ["meta", { name: "twitter:description", content: description }],
+    ["meta", { name: "twitter:description", content: page.description }],
   ];
 
-  if (!isIndexable(url)) {
-    head.push(["meta", { name: "robots", content: "noindex, follow" }]);
+  if (!isIndexable(page.relativePath)) {
+    return [...head, ["meta", { name: "robots", content: "noindex, follow" }]];
   }
 
-  return head;
+  return isHome(page) ? head : [...head, ...articleHead(page, url)];
+};
+
+const describe = (page: SeoPage, markdown: string): { title: string; description: string } => {
+  const api = apiReferenceMeta(page.relativePath, page.title, markdown);
+
+  return {
+    title: page.frontmatter.title ?? api?.title ?? page.title,
+    description: page.frontmatter.description ?? api?.description ?? summarizeMarkdown(markdown) ?? SITE_DESCRIPTION,
+  };
+};
+
+export const seoPageData = (page: SeoPage, markdown: string): SeoPageData => {
+  const described = { ...page, ...describe(page, markdown) };
+
+  return {
+    title: described.title,
+    description: described.description,
+    frontmatter: {
+      ...page.frontmatter,
+      head: [...(page.frontmatter.head ?? []), ...pageHead(described)],
+    },
+  };
 };

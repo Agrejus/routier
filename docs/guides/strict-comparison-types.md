@@ -1,5 +1,6 @@
 ---
 title: Strict Comparison Types
+description: "Why a strict comparison between a number column and a string value matches no rows in Routier, and how to fix the filter."
 ---
 
 # Why my strict comparison returns nothing

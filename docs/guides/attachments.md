@@ -1,5 +1,6 @@
 ---
 title: Attachments and Dirty Tracking
+description: "Inspect a collection's change tracking set. Force items dirty, choose what the next save includes, and move tracked items between DataStore instances."
 ---
 
 ## Attachments and Dirty Tracking

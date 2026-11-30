@@ -1,5 +1,6 @@
 ---
 title: Wrapper Plugins
+description: "Wrap any Routier storage plugin to add caching, retries, concurrency limits, batching or telemetry, and learn the order to stack them in."
 ---
 
 # Wrapper Plugins

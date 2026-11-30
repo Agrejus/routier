@@ -1,5 +1,5 @@
 ---
-title: Syncing
+title: Data Syncing with PouchDB
 ---
 
 # Data Syncing

@@ -1,5 +1,6 @@
 ---
 title: Configuration
+description: "Configure Routier for your app: plugin setup, advanced options and settings for each environment."
 ---
 
 # Configuration
