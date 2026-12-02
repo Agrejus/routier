@@ -2,56 +2,20 @@
 
 > **⚠️ Release Candidate** - This project is currently a release candidate. APIs may change between versions. Use with caution in production.
 
-Routier is a reactive data toolkit for building fast, local-first apps. Define schemas, create collections, use live queries, and make optimistic mutations with a plugin model for any storage.
+Routier is a TypeScript data layer with one API over many databases. Define schemas, create collections and run live queries. Storage plugins connect them to IndexedDB, SQLite, PostgreSQL, MongoDB and more.
 
-**[📖 View Full Documentation](https://routier.dev/)** - Complete guides, API reference, and tutorials
-
-## Repository Structure
-
-This is a monorepo using npm workspaces. The following packages are included:
-
-### Core Packages
-
-- **`@routier/core`** - Core functionality including schemas, expressions, plugins, and utilities
-- **`@routier/datastore`** - DataStore implementation with collections, queries, change tracking, and views
-- **`@routier/react`** - React integration with hooks and components
-- **`@routier/vue`** - Vue integration with composables
-- **`@routier/svelte`** - Svelte integration with readable stores
-- **`@routier/solid`** - Solid integration with signals
-- **`@routier/angular`** - Angular integration with signals and Observables
-- **`@routier/lit`** - Lit integration with a reactive controller
-- **`@routier/tanstack-query`** - Live queries as TanStack Query options
-- **`@routier/devtools`** - An in-page drawer that shows your store's data and every query it runs ([docs](https://routier.dev/integrations/devtools/))
-
-### Storage Plugins
-
-- **`@routier/memory-plugin`** - In-memory storage (no persistence)
-- **`@routier/browser-storage-plugin`** - Browser local storage
-- **`@routier/file-system-plugin`** - File system storage for Node.js
-- **`@routier/dexie-plugin`** - IndexedDB via Dexie
-- **`@routier/sqlite-plugin`** - SQLite storage
-- **`@routier/pouchdb-plugin`** - PouchDB storage (with sync support)
-
-### Utilities
-
-- **`@routier/test-utils`** - Testing utilities for Routier
-
-### Other Directories
-
-- **`plugins/`** - Storage plugins, framework bindings, and devtools
-- **`docs/`** - Documentation website (Jekyll/Just the Docs)
-- **`examples/`** - Example code extracted from documentation
-- **`specs/`** - Design notes and plans
-- **`tooling/`** - Everything that builds, tests, and checks the packages: end-to-end, stress and benchmark suites, shared test utilities, the architecture checks, mutation configs, Kubernetes test manifests, and build and release scripts
+**[📖 Documentation](https://routier.dev/)** · **[Playground](https://routier.dev/playground/)** · **[Quick Start](https://routier.dev/getting-started/quick-start)**
 
 ## Features
 
-- **Schema-first**: Type-safe entity definitions with indexes and modifiers
-- **Live queries**: Reactive queries across one or more collections
-- **Optimistic mutations**: Instant UI updates with automatic rollback
-- **Pluggable storage**: Memory, Local Storage, Dexie, SQLite, PouchDB, File System, and more
-- **Change tracking**: Automatic tracking of entity modifications
-- **Performance**: Database-backed filters when possible, in-memory for computed properties
+- **Schemas**: typed entities with keys, indexes, defaults, computed properties and transforms
+- **Live queries**: subscriptions that run again when the data changes
+- **Rich queries**: [joins](https://routier.dev/concepts/queries/joins), aggregation, [full-text search](https://routier.dev/concepts/queries/full-text-search) and [vector search](https://routier.dev/concepts/queries/vector-search)
+- **Optimistic updates**: reads show a write from a fast local store while the source store saves it
+- **Change tracking**: Routier records entity changes until you save them
+- **Local-first sync**: HTTP replication, stale-while-revalidate reads and CouchDB sync
+- **Swappable storage**: change the plugin and keep your schemas and queries
+- **Framework bindings**: React, Vue, Svelte, Solid, Angular, Lit and TanStack Query
 
 ## Quick Start
 
@@ -64,7 +28,6 @@ import { DataStore } from "@routier/datastore";
 import { MemoryPlugin } from "@routier/memory-plugin";
 import { s } from "@routier/core/schema";
 
-// Define a schema
 const userSchema = s
   .define("users", {
     id: s.string().key().identity(),
@@ -73,7 +36,6 @@ const userSchema = s
   })
   .compile();
 
-// Create a datastore with a plugin
 class AppContext extends DataStore {
   constructor() {
     super(new MemoryPlugin("routier-app"));
@@ -83,11 +45,9 @@ class AppContext extends DataStore {
 
 const ctx = new AppContext();
 
-// Add data
 await ctx.users.addAsync({ name: "Ada", email: "ada@example.com" });
 await ctx.saveChangesAsync();
 
-// Query with live updates
 ctx.users
   .subscribe()
   .where((u) => u.name.startsWith("A"))
@@ -96,53 +56,114 @@ ctx.users
   });
 ```
 
+## Packages
+
+### Core
+
+| Package | What it does |
+| --- | --- |
+| [`@routier/core`](https://www.npmjs.com/package/@routier/core) | Schemas, expressions, the plugin interface and wrapper plugins |
+| [`@routier/datastore`](https://www.npmjs.com/package/@routier/datastore) | `DataStore` with collections, queries, change tracking and views |
+| [`@routier/cli`](https://routier.dev/concepts/schema/generating-schemas) | Generates schema functions ahead of time, for apps that run without `unsafe-eval` |
+| [`@routier/devtools`](https://routier.dev/integrations/devtools/) | A drawer in your page that shows your store's data and every query it runs |
+
+### Storage Plugins
+
+| Package | Where the data lives |
+| --- | --- |
+| [`@routier/memory-plugin`](https://routier.dev/integrations/plugins/built-in-plugins/memory/README) | Memory, with no persistence |
+| [`@routier/browser-storage-plugin`](https://routier.dev/integrations/plugins/built-in-plugins/local-storage/README) | Browser `localStorage` or `sessionStorage` |
+| [`@routier/dexie-plugin`](https://routier.dev/integrations/plugins/built-in-plugins/dexie/README) | Browser IndexedDB, through Dexie |
+| [`@routier/pouchdb-plugin`](https://routier.dev/integrations/plugins/built-in-plugins/pouchdb/README) | PouchDB, with CouchDB sync |
+| [`@routier/sqlite-plugin`](https://routier.dev/integrations/plugins/built-in-plugins/sqlite/README) | SQLite in Node or the browser, Turso and Cloudflare D1 |
+| [`@routier/pglite-plugin`](https://routier.dev/integrations/plugins/built-in-plugins/pglite/README) | PostgreSQL in WebAssembly, in the browser or Node |
+| [`@routier/postgresql-plugin`](https://routier.dev/integrations/plugins/built-in-plugins/server-databases) | PostgreSQL |
+| [`@routier/mysql-plugin`](https://routier.dev/integrations/plugins/built-in-plugins/server-databases) | MySQL |
+| [`@routier/mongodb-plugin`](https://routier.dev/integrations/plugins/built-in-plugins/server-databases) | MongoDB |
+| [`@routier/file-system-plugin`](https://routier.dev/integrations/plugins/built-in-plugins/file-system/README) | JSON files in Node |
+
+### Framework Bindings
+
+| Package | What it adds |
+| --- | --- |
+| [`@routier/react`](https://routier.dev/integrations/react/) | React hooks, also for [Preact](https://routier.dev/integrations/preact/) and [React Native](https://routier.dev/integrations/react-native/) |
+| [`@routier/vue`](https://routier.dev/integrations/vue/) | Vue composables |
+| [`@routier/svelte`](https://routier.dev/integrations/svelte/) | Svelte stores |
+| [`@routier/solid`](https://routier.dev/integrations/solid/) | Solid signals |
+| [`@routier/angular`](https://routier.dev/integrations/angular/) | Angular signals and Observables |
+| [`@routier/lit`](https://routier.dev/integrations/lit/) | A Lit reactive controller |
+| [`@routier/tanstack-query`](https://routier.dev/integrations/tanstack-query/) | Live queries as TanStack Query options |
+
+### Sync, Files, Encryption and Tracing
+
+| Package | What it adds |
+| --- | --- |
+| [`@routier/replication-plugin`](https://routier.dev/integrations/plugins/built-in-plugins/replication/README) | HTTP transport, local mirrors, stale-while-revalidate reads and optimistic updates |
+| [`@routier/blob-plugin`](https://routier.dev/integrations/plugins/built-in-plugins/files) | File storage: metadata in your database, bytes in memory, the file system or S3 |
+| [`@routier/encryption`](https://routier.dev/integrations/plugins/built-in-plugins/encryption) | AES-GCM encryption for schema properties |
+| [`@routier/otel-plugin`](https://routier.dev/integrations/plugins/built-in-plugins/otel) | One OpenTelemetry span for each database operation |
+
+`@routier/core/plugins` also has [wrapper plugins](https://routier.dev/integrations/plugins/built-in-plugins/wrappers) for caching, retries, concurrency, batching and telemetry.
+
+### For Plugin Authors
+
+A storage plugin implements `query()`, `bulkPersist()` and `destroy()`. [Build a storage plugin](https://routier.dev/integrations/plugins/create-your-own/) shows how.
+
+| Package | What it has |
+| --- | --- |
+| [`@routier/sql-plugin-core`](https://www.npmjs.com/package/@routier/sql-plugin-core) | Shared SQL dialect and result translation code |
+| [`@routier/postgres-plugin-core`](https://www.npmjs.com/package/@routier/postgres-plugin-core) | PostgreSQL code that works with any client |
+
+## Repository Structure
+
+This monorepo uses npm workspaces.
+
+| Folder | Contents |
+| --- | --- |
+| `core/`, `datastore/`, `cli/` | The core packages |
+| `plugins/` | Storage plugins, framework bindings, devtools and the other add-ons |
+| `docs/` | The [routier.dev](https://routier.dev/) site, built with VitePress |
+| `examples/` | Example apps, including the Playground and the Lab |
+| `specs/` | Design notes and plans |
+| `tooling/` | Tests, benchmarks, architecture checks, mutation configs and release scripts |
+
 ## Development
 
-### Prerequisites
-
-- Node.js (v16 or higher)
-- npm
-
-### Setup
+Use a current Node.js LTS release and npm.
 
 ```bash
-# Install dependencies for all packages
-npm install
-
-# Build all packages
-npm run build
-```
-
-### Scripts
-
-- **`npm run build`** - Build all packages
-- **`npm run sync:examples`** - Sync example code to documentation includes
-- **`npm run extract:doc-code`** - Extract code blocks from documentation
-- **`npm run docs:prepare`** - Prepare documentation (extract + sync examples)
-- **`npm run bump`** - Bump version for a specific package
-
-### Working with Packages
-
-Each package is in its own directory with its own `package.json`. To work on a specific package:
-
-```bash
-cd core
 npm install
 npm run build
 npm test
 ```
 
-## Why Routier?
+| Script | What it does |
+| --- | --- |
+| `npm run build` | Builds all packages |
+| `npm test` | Runs the Jest suites |
+| `npm run lint` | Lints the packages |
+| `npm run typecheck` | Type-checks the packages, doc snippets and examples |
+| `npm run test:e2e` | Runs the end-to-end suite |
+| `npm run benchmark` | Runs the performance benchmarks |
+| `npm run typedoc` | Regenerates the API reference |
+| `npm run docs:prepare` | Extracts and syncs the documentation code samples |
+| `npm run bump` | Bumps the version of a package |
 
-Choosing storage for local-first apps is hard—and the landscape moves fast. Routier separates your domain model from persistence through a small plugin interface: implement `query()`, `bulkPersist()`, and `destroy()`, and get live queries, optimistic mutations, change tracking, and more for free.
+To run one package's tests, name its Jest project:
+
+```bash
+npx jest --selectProjects datastore
+```
 
 ## Documentation
 
-- **[Getting Started](https://routier.dev/getting-started/)** - Installation and setup guides
-- **[Concepts](https://routier.dev/concepts/)** - Schema, queries, and architecture
-- **[Guides](https://routier.dev/guides/)** - Live queries, syncing, history tracking
-- **[How-To](https://routier.dev/how-to/)** - CRUD operations, collections, views
-- **[Integrations](https://routier.dev/integrations/)** - React hooks, plugins
+- **[Getting Started](https://routier.dev/getting-started/overview)**: installation and setup
+- **[Why Routier](https://routier.dev/getting-started/why-routier)**: what Routier solves
+- **[Concepts](https://routier.dev/concepts/)**: schemas, queries and architecture
+- **[Guides](https://routier.dev/guides/)**: live queries, syncing, migrations and history tracking
+- **[CRUD](https://routier.dev/how-to/crud/README)**: create, read, update and delete
+- **[Integrations](https://routier.dev/integrations/)**: plugins and frameworks
+- **[API reference](https://routier.dev/api/)**: every public API
 
 ## Contributing
 
