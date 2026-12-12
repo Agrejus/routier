@@ -1,6 +1,6 @@
 # Known defects
 
-Status: 72 of 72 fixed.
+Status: 73 of 73 fixed.
 Date: 2026-09-15
 
 Defects 1–10 came from the functional test program. #11–#13 came from the stress program
@@ -1760,6 +1760,38 @@ measurement is not a test"). Its bounds were also too loose to catch a real regr
 against ~0.3 ms, and 25 µs per entity against ~4 µs. The numbers it printed were hidden unless it
 failed. Timing belongs in `npm run benchmark`, which compares against recorded baselines with a
 tolerance.
+
+## #73 — a worker channel resolved with the wrong rows when chunks repeated, reordered or went missing — **FIXED** (2026-12-11)
+
+The SQLite WASM driver (`plugins/sqlite/src/drivers/wasmChannel.ts`) and the PGlite coded-read
+channel (`plugins/pglite/src/codedReadChannel.ts`) build one result out of many chunk messages.
+Neither message carried a position. Each channel appended every chunk it received and resolved on
+the first one marked `last`, trusting the transport for order and for exactly-once delivery.
+
+So any delivery other than the exact sequence returned wrong rows with no error:
+
+- a repeated chunk added its rows twice (found first: two one-row chunks delivered as `0, 0, 1`
+  resolved with three rows);
+- a reordered pair returned the rows out of order, or resolved early when `last` overtook the rest;
+- a missing chunk returned the result with its rows gone.
+
+A conforming `postMessage` between one worker and one page cannot do any of this, which is why the
+code relied on it. The defect is that nothing checked it: a relay, a polyfill, a test double or a
+second sender on the same port would corrupt results silently.
+
+Found by the generated chunk deliveries in `wasmChannel.properties.test.ts` and
+`codedReadChannel.properties.test.ts`, which hold both channels to one rule: resolve with exactly
+the streamed rows when every chunk arrives once and in order, reject when the sequence diverges,
+and stay pending while it is only a prefix.
+
+Fixed by numbering the chunks. Both workers (`wasmWorker.ts`, `codedReads.ts`) send `seq` from 0,
+and each channel rejects a chunk whose `seq` is not the next one due. A dropped FINAL chunk still
+leaves the request pending, because no message follows it to show the gap; only a timeout could
+report that, and it never resolves with wrong rows.
+
+The worker and the channel ship in the same package, so the new field needs no version bump of the
+transfer codec. Pinned by `rejects a repeated chunk / chunks out of order / a missing chunk` in
+`plugins/sqlite/src/tests/wasmChannel.test.ts` and in `codedReadChannel.properties.test.ts`.
 
 ## Orientation for a new session
 
