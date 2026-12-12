@@ -1,6 +1,6 @@
 # Known defects
 
-Status: 78 of 83 fixed. Open: #74, #77, #79, #81, #82.
+Status: 86 of 91 fixed. Open: #74, #77, #79, #81, #82.
 Date: 2026-12-11
 
 Defects 1–10 came from the functional test program. #11–#13 came from the stress program
@@ -1978,6 +1978,159 @@ plugin.
 
 Pinned by `datastore/src/views/View.schedule.test.ts`: a fixed `fc.schedulerFor` order replays the
 trace, and an `fc.scheduler` property checks that no view writes after its dispose.
+## #84 — an asynchronous pipeline failure hung the caller and threw into the processor — **FIXED** (2026-12-11)
+
+`TrampolinePipeline` and `WorkPipeline` reported a failure by throwing from the step callback,
+relying on the trampoline loop to catch it. That only works when the callback runs synchronously.
+When a processor calls back later (a timer, a promise, a driver callback), the loop has already
+exited. The throw became an uncaught exception in the processor's own code, and `done` was never
+called, so the caller waited forever.
+
+This was reachable in production through `WorkPipeline`. PouchDB's `bulkDocs` error path and
+`EphemeralDataPlugin`'s `collection.load` both call back asynchronously.
+
+Found by the fast-check property in `core/src/pipeline/TrampolinePipeline.properties.test.ts`.
+Fixed in `core/src/pipeline/TrampolinePipeline.ts`: when the trampoline is not running, the
+callback reports `done(currentData, error)` (or `done(Result.error(...))`) and returns.
+
+Pinned by three tests in `TrampolinePipeline.test.ts`: "reports an error a processor passes back
+asynchronously", "does not throw an asynchronous failure back into the processor" and "reports a
+work pipeline error a unit passes back asynchronously".
+
+## #85 — overlapping runs of one pipeline shared an error flag — **FIXED** (2026-12-11)
+
+`_hasErrored` lived on the instance and was reset at the start of each `filter()`. The datastore
+keeps one `prepareChanges` and one `afterPersist` pipeline per store, and the stress suite
+`s4-concurrency-one-store` names this risk. When two runs overlapped and one failed, the other
+stopped at its next step without calling `done`, so it hung. A new run starting also cleared an
+older run's flag.
+
+Found by the same property file as #84. Fixed by making the flag a local of each `filter()` call,
+in both classes. Pinned by "finishes a pending run when another run on the same instance fails"
+and its `WorkPipeline` twin.
+
+## #86 — a plain string starting with `renc1.` was stored unencrypted and could not be read back — **FIXED** (2026-12-11)
+
+`encryption().to` skipped any value that `isEnvelope` accepted, and `isEnvelope` only checks the
+prefix. So a plaintext such as `renc1.anything` was written to storage unencrypted, and `from`
+then threw "Malformed encrypted value" or "Could not decrypt". That row could no longer be read,
+and anyone who controls such a field can cause it.
+
+Found by the roundtrip property in `plugins/encryption/src/tests/transform.properties.test.ts`
+(shrunk to `"renc1."`). Fixed in `plugins/encryption/src/transform.ts`: a value passes through
+only if it is an envelope that decrypts with the keyring. Anything else is encrypted, so
+`from(to(x))` equals `x` for every string.
+
+Trade-off: a real envelope whose key has been removed from the keyring is now encrypted a second
+time instead of passed through. It still reads back as the same string.
+
+Pinned by "encrypts a plain string that only looks like an envelope" in `transform.test.ts`.
+
+## #87 — the JSON Schema listed nested properties at the root and required them there — **FIXED** (2026-12-11)
+
+`compiledSchemaToJsonSchema` walked `compiledSchema.properties`, which is flat: it holds every
+nested child beside its root. So `address: s.object({ street })` produced a root `street`
+property as well as `address.street`, and put `street` in the root `required` list. Every real
+entity with a nested object failed validation against the schema, because it has no root
+`street`. Two objects with a child of the same name made `required` hold a duplicate, which is
+not a valid JSON Schema at all — Ajv refuses to compile it. A nested child named like a root
+property (`customer.id` beside `id`) overwrote the root property's entry.
+
+Found by the property in `core/src/schema/utils/standardJsonSchema.properties.test.ts`, which
+validates generated entities with Ajv (draft 2020-12 and draft-07). The existing tests only looked
+at the nested property itself, never at the root.
+
+Fixed in `core/src/schema/utils/standardJsonSchema.ts`: the root loop skips any property with a
+parent. The object converter already renders children inside their parent.
+
+Pinned by "keeps nested properties out of the root properties and required list" in
+`standardJsonSchema.test.ts`.
+
+## #88 — a loose comparison coerced the literal the wrong way for string and boolean columns — **FIXED** (2026-12-11)
+
+For `==`, `!=` and the relational operators the parser converted the literal to the column's
+type. JavaScript does that for a number column, but against a string or boolean column it
+converts both sides to numbers instead. So the tree answered a different question:
+
+| filter | JavaScript | tree before the fix |
+| --- | --- | --- |
+| `x.name == 5`, name `"05"` | true | `name == "5"`, false |
+| `x.name > 5`, name `"10"` | true | `name > "5"`, false |
+| `x.isActive == 'true'` | false | `isActive == true`, true |
+| `x.isActive == 2` | false | `isActive == true`, true |
+
+Every backend runs the tree, so each one returned the wrong rows with no error.
+`specs/filter-expressions.md` said loose coercion matched JavaScript for numbers and strings; the
+string half was wrong.
+
+Found by the mixed-type property in `core/src/expressions/parser.properties.test.ts`, which
+evaluates each parsed tree against the closure it came from.
+
+Fixed in `resolvePairedValue` (`core/src/expressions/parser.ts`): when the converter would change
+the literal's type and the column is not a number, the comparison is refused, so it runs in memory
+and returns what JavaScript returns. A bound param is checked the same way when it is bound.
+Properties with a value serializer are unchanged.
+
+**Behaviour change.** `x.isActive == 'true'` used to match active rows and now matches none, as in
+JavaScript. Two tests asserted the old answer and were rewritten: "should refuse a boolean
+property compared loosely with a string" in `parser.test.ts`, and "refuses a number param against
+a String-typed property under a loose comparison" in `parserSurvivors.test.ts`.
+
+Pinned by `core/src/expressions/looseCoercion.test.ts`.
+
+## #89 — a string or number property standing alone compiled to a strict equality — **FIXED** (2026-12-11)
+
+`x => x.name` compiled to `name === "true"` and `x => x.age` to `age === 1`. JavaScript reads both
+as truthiness: a non-empty name, a non-zero age. The string form matched almost nothing.
+`specs/filter-expressions.md` listed it as "Verified; unfixed".
+
+Found by the token-soup property in `core/src/expressions/parser.properties.test.ts` (shrunk to
+`r.nick`).
+
+Fixed in `buildStandalone` (`core/src/expressions/parser.ts`): only a boolean property compiles to
+`=== true`. Any other property standing alone is refused and runs in memory. `.length` keeps its
+`> 0` form. `punctuation.test.ts` used `r.price = 10` to check that `=` is named in a rejection; the
+new refusal fired first, so the case now reads `(r.price === 10) = 10`.
+
+Pinned by the "a property standing alone as a condition" block in
+`core/src/expressions/looseCoercion.test.ts`.
+
+## #90 — a JSON column holding text with a top-level comma shifted every later row — **FIXED** (2026-12-11)
+
+The transfer codec joins a `json` column's texts into one document per chunk and parses it
+once (`core/src/transfer`). The texts are not checked one by one, by design. `JsonFiller`
+promised that "text that is not JSON poisons the chunk's document and the decoder reports
+it". That was false for a text holding a top-level comma: `'1,2'` followed by `'{"a":1}'`
+joined to `[1,2,{"a":1}]`, which parses. Row 0 decoded `1`, row 1 decoded `2`, and the real
+second value was dropped. The rows were silently wrong and nothing was reported.
+
+Found by the fast-check property "reports a json column holding one text that is not JSON"
+(counterexample `["1,2"]`).
+
+Fixed in `decodeChunk`: a parsed document must be an array with exactly one value per row,
+or the decoder throws `TransferJsonError` for that column, so the caller retries without a
+plan as it does for any text that is not JSON. Not covered: two or more texts in one chunk
+can still combine into a document of the right length (for example `'[1'`, `'2]'`, `'3,4'`).
+Closing that needs a parse per row, which the codec exists to avoid.
+
+Hardened in the same change, found while writing the decoder fuzz target: a damaged chunk
+(a row count that is not a whole number from 0 to `CHUNK_ROWS`, or a column whose data or null
+bitmap length does not match it) now throws "The transferred chunk is damaged: ...". Before,
+it threw a `RangeError`, returned rows holding `undefined`, or looped up to 2^32 times.
+
+Pinned in `core/src/transfer/codec.properties.test.ts` ("transfer codec regressions").
+
+## #91 — an epoch number outside the Date range decoded to Invalid Date — **FIXED** (2026-12-11)
+
+`toEpoch` in `core/src/transfer/fillers.ts` accepted any finite number for a `date-f64`
+column. A number beyond ±8.64e15 ms (for example 1e300 from an external writer) was written
+to the `Float64Array` and decoded as `Invalid Date`, so the raw value was lost. The filler's
+own contract says a date that cannot be represented sends the column to `clone` so the raw
+value survives, as it already did for an invalid `Date` and for text that does not parse.
+
+Found by the fast-check clone-fallback model property. Fixed by accepting a number only when
+`Math.abs(value) <= 8.64e15`. Pinned by regression cases for 1e300, -1e300 and 8.64e15 + 1,
+plus one showing ±8.64e15 itself stays `date-f64`.
 
 ## Orientation for a new session
 
