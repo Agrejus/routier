@@ -120,7 +120,7 @@ describe("ConcurrencyDbPlugin under scheduled interleavings", () => {
         expect(await update(writerA, 1)).toBe("conflict");
     });
 
-    it.failing("rejects a checked write to a row another store removed instead of adding it back (defect #82)", async () => {
+    it("rejects a checked write to a row another store removed instead of adding it back (defect #82)", async () => {
         const memory = await seeded();
         const [writerA, writerB] = [new ConcurrencyDbPlugin(memory), new ConcurrencyDbPlugin(memory)];
         await readBalance(writerA);

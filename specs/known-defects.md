@@ -1,6 +1,6 @@
 # Known defects
 
-Status: 86 of 91 fixed. Open: #74, #77, #79, #81, #82.
+Status: 87 of 91 fixed. Open: #74, #77, #79, #81.
 Date: 2026-12-11
 
 Defects 1–10 came from the functional test program. #11–#13 came from the stress program
@@ -1934,7 +1934,7 @@ Pinned by two `it.failing` tests in `core/src/plugins/ConcurrencyDbPlugin.schedu
 same file's `fc.scheduler` property shows the checked path is sound: two writers racing and retrying
 from a fresh read lose no increment.
 
-## #82 — the in-process plugins add back a removed row on a checked update — **OPEN** (2026-12-11)
+## #82 — the in-process plugins add back a removed row on a checked update — **FIXED** (2026-12-11)
 
 `EphemeralDataPlugin.bulkPersist` (memory, file-system, browser-storage) checks a concurrency
 payload only when the row is still stored:
@@ -1951,8 +1951,9 @@ save, so the backends disagree.
 **Found while writing the T3 model**, which follows the SQL behaviour. Pinned by an `it.failing`
 test in `core/src/plugins/ConcurrencyDbPlugin.schedule.test.ts`.
 
-**Fix (not made here, the file is outside this change):** treat a missing row as a conflict when the
-update carries a concurrency payload: `stored == null || stored[concurrency.column] !== concurrency.expected`.
+**Fix:** a missing row is now a conflict when the update carries a concurrency payload:
+`stored == null || stored[concurrency.column] !== concurrency.expected`. The test now runs as a
+normal `it`.
 
 ## #83 — a view wrote after it was disposed when its write was queued behind another view's — **FIXED** (2026-12-11)
 
