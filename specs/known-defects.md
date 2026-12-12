@@ -1,6 +1,6 @@
 # Known defects
 
-Status: 76 of 79 fixed. Open: #74, #77, #79.
+Status: 78 of 83 fixed. Open: #74, #77, #79, #81, #82.
 Date: 2026-12-11
 
 Defects 1–10 came from the functional test program. #11–#13 came from the stress program
@@ -1872,6 +1872,112 @@ Pinned by `it.failing` in `datastore/src/data-access/subscriptionDispose.test.ts
 Left open because the fix touches every subscribed terminal in `SelectionQueryable`. Each one
 hands the same callback to its first query and to `subscribeQuery`, and the gate has to cover
 both.
+## #80 — a read that overlapped a write cached the rows from before it — **FIXED** (2026-12-11)
+
+`CacheDbPlugin` stored a missed read's rows when the inner read answered. A write cleared the
+schema's entries before and after it ran, but nothing tracked reads still in flight. So this order
+left old rows in the cache after the write had finished:
+
+```
+read R: miss ──► inner read sees old rows ───────────────────────► store old rows
+write W:          clear ──► inner write ──► clear ──► done
+```
+
+Every later read of that query was a hit on the old rows, until LRU eviction pushed the entry out.
+No error, and nothing on the write's side could tell.
+
+**Found by the T7 model** (`tooling/formal/tla/CacheInvalidation`). TLC finds the order above in
+seven steps with one read and one write. `MC_beforeFix.cfg` keeps the old design, and
+`CacheInvalidation.test.ts` asserts TLC still finds the violation there and passes `MC_small.cfg`.
+
+**Fix:** each schema has a generation token, replaced every time the schema is cleared. A read
+notes the token when it misses and stores its rows only if the token is unchanged when the inner
+read answers. So a read stores nothing if any write to its schema started or finished while it
+was in flight. Writes to other schemas do not stop it.
+
+Pinned by `core/src/plugins/CacheDbPlugin.schedule.test.ts`: a fixed `fc.schedulerFor` order
+replays the trace on the real plugin, and an `fc.scheduler` property checks that once every read
+and write has finished, a read returns what the store holds.
+
+## #81 — a version token that comes back lets a stale checked write through — **OPEN** (2026-12-11)
+
+`ConcurrencyDbPlugin` accepts an update when the stored `__version` equals the version this store
+last saw. That only proves nothing changed if a row never holds the same version twice. Two paths
+give a row a version it held before:
+
+1. **Remove and add again.** An add always starts at version 1.
+2. **An unchecked update.** A store with no observation for the row writes version 1. That is a
+   store that never read the row, or one retrying after a conflict without a re-read (pinned as
+   intended by `datastore/src/collections/OptimisticConcurrency.test.ts`).
+
+Either way, another store that read the row at that version earlier now passes the check:
+
+```
+store A: read v1 (balance 0) ─────────────────────────────────► update to 1: accepted
+store B:            read v1 ──► remove ──► add (balance 50, v1)
+```
+
+A's update was computed from a row that no longer exists, and B's 50 is overwritten with no error.
+In the second path the version also goes down (2 back to 1), so "the version only grows" is false too.
+
+**Found by the T3 model** (`tooling/formal/tla/OptimisticConcurrency`). `MC_small.cfg` passes when
+every update is checked and no row is removed and added again. `MC_reincarnation.cfg` and
+`MC_unchecked.cfg` turn each path on, and TLC finds a lost checked update in 12 and 16 steps.
+`OptimisticConcurrency.test.ts` asserts both still fail; flip them when this is fixed.
+
+**Why it is not fixed here:** the fix is a token that never repeats for a row, for example a random
+53-bit number or a per-store prefix, instead of `1` and `expected + 1`. That changes the stored value
+on every backend, and the SQLite and PostgreSQL tests that read `__version` back. It needs a design
+decision first.
+
+Pinned by two `it.failing` tests in `core/src/plugins/ConcurrencyDbPlugin.schedule.test.ts`. The
+same file's `fc.scheduler` property shows the checked path is sound: two writers racing and retrying
+from a fresh read lose no increment.
+
+## #82 — the in-process plugins add back a removed row on a checked update — **OPEN** (2026-12-11)
+
+`EphemeralDataPlugin.bulkPersist` (memory, file-system, browser-storage) checks a concurrency
+payload only when the row is still stored:
+
+```ts
+if (stored != null && stored[concurrency.column] !== concurrency.expected) {
+```
+
+So when store B removes a row and store A then saves an update it computed before the remove, A's
+save succeeds and `collection.update` writes the row back. B's remove is lost with no error. SQLite
+and PostgreSQL run `UPDATE ... WHERE id = ? AND "__version" = ?`, match zero rows, and reject the
+save, so the backends disagree.
+
+**Found while writing the T3 model**, which follows the SQL behaviour. Pinned by an `it.failing`
+test in `core/src/plugins/ConcurrencyDbPlugin.schedule.test.ts`.
+
+**Fix (not made here, the file is outside this change):** treat a missing row as a conflict when the
+update carries a concurrency payload: `stored == null || stored[concurrency.column] !== concurrency.expected`.
+
+## #83 — a view wrote after it was disposed when its write was queued behind another view's — **FIXED** (2026-12-11)
+
+`View` checks `isDisposed` before it reads and again when the read answers, so a reconcile in
+flight stops instead of writing (#67). But the write itself waits in the per-plugin chain behind
+other views' writes, and that wait was not checked:
+
+```
+view A: read answers ──► write queued ─────────────────────► write runs (A is disposed)
+view B: read answers ──► write runs ──► write lands
+caller:                        dispose A
+```
+
+So a disposed view still wrote once. When the whole store is disposed, that write reaches a plugin
+that has already closed, which is the failure #67 was about.
+
+**Found by the T8 model** (`tooling/formal/tla/ViewWrites`). `MC_beforeFix.cfg` keeps the old
+design, and `ViewWrites.test.ts` asserts TLC still finds the violation there and passes
+`MC_small.cfg`. An `fc.scheduler` test reproduced it on the real `View` with two views over one
+plugin.
+
+**Fix:** the queued work checks `isDisposed` when its turn comes and resolves without writing.
+
+Pinned by `datastore/src/views/View.schedule.test.ts`: a fixed `fc.schedulerFor` order replays the
+trace, and an `fc.scheduler` property checks that no view writes after its dispose.
 
 ## Orientation for a new session
 
