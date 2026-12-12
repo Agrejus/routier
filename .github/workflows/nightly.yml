@@ -58,3 +58,39 @@ jobs:
 
       - name: Check large models
         run: npm run formal:tlc:large
+
+  fuzz:
+    name: Fuzz the parser and the transfer decoder
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      ROUTIER_FUZZ_DIR: ${{ github.workspace }}/.fuzz
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Restore fuzz corpus
+        uses: actions/cache@v4
+        with:
+          path: .fuzz
+          key: routier-fuzz-${{ github.run_id }}
+          restore-keys: routier-fuzz-
+
+      - name: Fuzz
+        run: npm run fuzz:nightly
+
+      - name: Upload findings
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-findings
+          path: .fuzz/*/findings
+          if-no-files-found: ignore
