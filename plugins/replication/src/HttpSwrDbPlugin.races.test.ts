@@ -1,8 +1,8 @@
-import { afterEach, describe, expect, it } from '@jest/globals';
+import { afterEach, describe, expect, it, jest } from '@jest/globals';
 import { clientWins, serverWins, type ConflictResolver } from '@routier/core/plugins';
 import type { BulkPersistResult } from '@routier/core/collections';
 import type { DbPluginBulkPersistEvent } from '@routier/core/plugins';
-import type { PluginEventCallbackPartialResult } from '@routier/core/results';
+import { PluginEventResult, Result, type PluginEventCallbackPartialResult } from '@routier/core/results';
 import { uuid } from '@routier/core/utilities';
 import { MemoryPlugin } from '@routier/memory-plugin';
 import { HttpSwrDbPlugin, type HttpSwrDbPluginOptions } from './HttpSwrDbPlugin';
@@ -67,6 +67,7 @@ const gate = () => {
 const namesOf = async (store: MemoryPlugin) => JSON.stringify(await queryPlugin(store));
 
 afterEach(async () => {
+    jest.restoreAllMocks();
     await Promise.all(opened.splice(0).map(destroyed));
 });
 
@@ -94,6 +95,19 @@ describe('HttpSwrDbPlugin races between a save and the network', () => {
         await Promise.all([saved, read, revalidated.opened]);
 
         expect(await namesOf(swrStore)).toBe(expected);
+    });
+
+    it.each<[string, 'local' | 'queue']>([
+        ['the local store refuses it', 'local'],
+        ['the queue cannot record it', 'queue'],
+    ])('fails a save when %s', async (_label, refusing) => {
+        const queueStore = new MemoryPlugin(`queue-${uuid(8)}`);
+        const { plugin, swrStore } = await seeded(queueStore);
+        jest.spyOn(refusing === 'local' ? swrStore : queueStore, 'bulkPersist').mockImplementation((event, done) => done(PluginEventResult.error(event.id, new Error('disk full'))));
+
+        const { result } = await persistPlugin(plugin, { updates: [{ id: 'x', name: 'Local' }] }, undefined, 0);
+
+        expect([result, await plugin.pendingCount()]).toEqual([expect.objectContaining({ ok: Result.ERROR }), 0]);
     });
 
     it('does not let the echo of a flush overwrite an edit made while it was in flight', async () => {
