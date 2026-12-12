@@ -5,6 +5,19 @@
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "source": "./src/index.ts",
+  "typesVersions": {
+    "*": {
+      "arbitraries/*": [
+        "src/arbitraries/*"
+      ],
+      "storeModel/*": [
+        "src/storeModel/*"
+      ],
+      "queryProperties": [
+        "src/queryProperties.ts"
+      ]
+    }
+  },
   "scripts": {
     "build:types": "tsc --emitDeclarationOnly",
     "build:bundle": "rspack build",

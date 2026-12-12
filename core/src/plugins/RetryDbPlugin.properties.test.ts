@@ -8,7 +8,7 @@ import {
     PluginEventResult,
     PluginEventResultType,
 } from "../results";
-import { InferType, s } from "../schema";
+import { InferRoot, InferType, s } from "../schema";
 import { Query, QueryOptionsCollection } from "./query";
 import { RetryDbPlugin } from "./RetryDbPlugin";
 import { ITranslatedValue } from "./translators";
@@ -84,7 +84,7 @@ class ScriptedPlugin implements IDbPlugin {
     }
 }
 
-const queryEvent = () => ({
+const queryEvent = (): DbPluginQueryEvent<InferRoot<typeof schema>, Row> => ({
     id: "query",
     operation: new Query(QueryOptionsCollection.EMPTY<Row>(), schema),
     schemas: new SchemaCollection(),
