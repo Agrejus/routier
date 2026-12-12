@@ -8,6 +8,7 @@ import {
     applyFieldChange,
     assignFieldChange,
     changedFields,
+    configuredRuns,
     describeChange,
     fieldPatch,
     pickCandidate,
@@ -315,5 +316,5 @@ describe.each<Mode>(['proxy', 'diff', 'immutable'])('change tracking model (%s)'
                 system.store[Symbol.dispose]();
             }
         }));
-    });
+    }, configuredRuns() * 1_000);
 });

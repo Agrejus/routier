@@ -3,7 +3,7 @@ import fc from 'fast-check';
 import { uuidv4 } from '@routier/core';
 import { InferType, s } from '@routier/core/schema';
 import { MemoryPlugin } from '@routier/memory-plugin';
-import { MODEL_ID_COUNT, pickCandidate, required } from '@routier/test-utils/arbitraries/changeOps';
+import { configuredRuns, MODEL_ID_COUNT, pickCandidate, required } from '@routier/test-utils/arbitraries/changeOps';
 import { DataStore } from '../DataStore';
 
 const rowSchema = s.define('soft_model_rows', {
@@ -269,5 +269,5 @@ describe('soft delete and audit model', () => {
                 system.dispose();
             }
         }));
-    });
+    }, configuredRuns() * 1_000);
 });

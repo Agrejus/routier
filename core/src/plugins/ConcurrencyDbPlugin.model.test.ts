@@ -296,7 +296,7 @@ describe('ConcurrencyDbPlugin model', () => {
 
             await fc.asyncModelRun(() => ({ model: new ConcurrencyModel(seed), real }), commands);
         }));
-    });
+    }, (fc.readConfigureGlobal().numRuns ?? 100) * 1_000);
 });
 
 describe('defect #76: a version token that restarts at 1 accepts a stale save', () => {

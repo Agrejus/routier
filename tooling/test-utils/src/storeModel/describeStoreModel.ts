@@ -1,7 +1,7 @@
 import { describe, it } from "@jest/globals";
 import type { IDbPlugin } from "@routier/core";
 import fc from "fast-check";
-import { seedRowsArbitrary } from "../arbitraries/changeOps";
+import { configuredRuns, seedRowsArbitrary } from "../arbitraries/changeOps";
 import { storeCommandArbitraries } from "./commands";
 import { StoreModel } from "./model";
 import { StoreSystem } from "./system";
@@ -18,7 +18,7 @@ const TIMEOUT_PER_RUN_MS = 10_000;
 const keepPlugin = (plugin: IDbPlugin): IDbPlugin => plugin;
 
 export function describeStoreModel(name: string, factory: () => IDbPlugin, options: StoreModelOptions = {}): void {
-    const numRuns = options.numRuns ?? fc.readConfigureGlobal().numRuns ?? 100;
+    const numRuns = options.numRuns ?? configuredRuns();
 
     describe(`store model: ${name}`, () => {
         it("matches a Map model over random adds, updates, removes, queries, saves and reopens", async () => {
