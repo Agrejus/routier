@@ -350,6 +350,8 @@ export class ChangeTracker<TEntity extends {}> {
             found.changeType = "notModified";
         }
 
+        this.detach(this.removals);
+
         for (let i = 0, length = adds.length; i < length; i++) {
             const add = adds[i];
 
