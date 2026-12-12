@@ -1,7 +1,7 @@
 # Known defects
 
-Status: 72 of 72 fixed.
-Date: 2026-09-15
+Status: 73 of 73 fixed.
+Date: 2026-12-11
 
 Defects 1–10 came from the functional test program. #11–#13 came from the stress program
 (`tooling/stress/`, see `specs/stress-testing.md`) and are the reason it exists: all three are
@@ -1760,6 +1760,33 @@ measurement is not a test"). Its bounds were also too loose to catch a real regr
 against ~0.3 ms, and 25 µs per entity against ~4 µs. The numbers it printed were hidden unless it
 failed. Timing belongs in `npm run benchmark`, which compares against recorded baselines with a
 tolerance.
+
+## #73 — a read that overlapped a write cached the rows from before it — **FIXED** (2026-12-11)
+
+`CacheDbPlugin` stored a missed read's rows when the inner read answered. A write cleared the
+schema's entries before and after it ran, but nothing tracked reads still in flight. So this order
+left old rows in the cache after the write had finished:
+
+```
+read R: miss ──► inner read sees old rows ───────────────────────► store old rows
+write W:          clear ──► inner write ──► clear ──► done
+```
+
+Every later read of that query was a hit on the old rows, until LRU eviction pushed the entry out.
+No error, and nothing on the write's side could tell.
+
+**Found by the T7 model** (`tooling/formal/tla/CacheInvalidation`). TLC finds the order above in
+seven steps with one read and one write. `MC_beforeFix.cfg` keeps the old design, and
+`CacheInvalidation.test.ts` asserts TLC still finds the violation there and passes `MC_small.cfg`.
+
+**Fix:** each schema has a generation token, replaced every time the schema is cleared. A read
+notes the token when it misses and stores its rows only if the token is unchanged when the inner
+read answers. So a read stores nothing if any write to its schema started or finished while it
+was in flight. Writes to other schemas do not stop it.
+
+Pinned by `core/src/plugins/CacheDbPlugin.schedule.test.ts`: a fixed `fc.schedulerFor` order
+replays the trace on the real plugin, and an `fc.scheduler` property checks that once every read
+and write has finished, a read returns what the store holds.
 
 ## Orientation for a new session
 

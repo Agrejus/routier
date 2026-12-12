@@ -109,6 +109,7 @@ export class CacheDbPlugin implements IDbPlugin {
      * deletes and re-sets the key to move it to the end, so the oldest is always first.
      */
     private readonly entries = new Map<string, CacheEntry>();
+    private readonly generations = new Map<SchemaId, symbol>();
 
     constructor(plugin: IDbPlugin, options: CacheDbPluginOptions = {}) {
         this.plugin = plugin;
@@ -172,9 +173,12 @@ export class CacheDbPlugin implements IDbPlugin {
             return;
         }
 
+        const schemaId = event.operation.schema.id;
+        const generation = this.generations.get(schemaId);
+
         this.plugin.query<TRoot, TShape>(event, result => {
 
-            if (result.ok === PluginEventResult.ERROR) {
+            if (result.ok === PluginEventResult.ERROR || this.generations.get(schemaId) !== generation) {
                 done(result);
                 return;
             }
@@ -232,6 +236,7 @@ export class CacheDbPlugin implements IDbPlugin {
     /** Drops every cached read for these schemas. */
     private invalidate(schemaIds: Iterable<SchemaId>): void {
         for (const schemaId of schemaIds) {
+            this.generations.set(schemaId, Symbol());
             const prefix = `${String(schemaId)}\u0000`;
 
             for (const key of [...this.entries.keys()]) {
