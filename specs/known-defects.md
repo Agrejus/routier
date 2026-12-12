@@ -1,6 +1,6 @@
 # Known defects
 
-Status: 87 of 91 fixed. Open: #74, #77, #79, #81.
+Status: 90 of 94 fixed. Open: #74, #77, #79, #81.
 Date: 2026-12-11
 
 Defects 1–10 came from the functional test program. #11–#13 came from the stress program
@@ -2132,6 +2132,89 @@ value survives, as it already did for an invalid `Date` and for text that does n
 Found by the fast-check clone-fallback model property. Fixed by accepting a number only when
 `Math.abs(value) <= 8.64e15`. Pinned by regression cases for 1e300, -1e300 and 8.64e15 + 1,
 plus one showing ±8.64e15 itself stays `date-f64`.
+## Defects found by the `fc.commands` model tests (#92–#94)
+
+Found by the model tests in `tooling/test-utils/src/storeModel/` (one store against a plain `Map`
+model, per plugin), `datastore/src/change-tracking/ChangeTracker.model.test.ts`,
+`datastore/src/collection-builder/softDelete.model.test.ts` and
+`core/src/plugins/ConcurrencyDbPlugin.model.test.ts`. Each counterexample below is the one
+fast-check shrank to.
+
+### #92 — a re-read silently undid an unsaved edit in proxy mode — **FIXED** (2026-12-11)
+
+```ts
+const row = await store.rows.firstAsync(x => x._id === 'row-0');
+row.name = ' ';
+await store.rows.toArrayAsync();   // any query that returns the row
+row.name;                          // '' again; hasChanges() still true
+await store.saveChangesAsync();    // writes '' back
+```
+
+No other writer was involved. `ChangeTracker.resolve` merges every re-read into the canonical
+instance. Diff mode skips the merge while the entity has local edits; proxy mode did not. Its
+compare guard compared the stored row with the entity's CURRENT values, so any local edit made
+them differ and the merge copied the stored values over the edit. The proxy's change record was
+left saying the row was dirty, so the save then sent the stored values back.
+
+The same path undid a soft delete. `removeAsync` on a `.softDelete()` collection stamps
+`deletedAt` locally. Any query before the save put it back to `null`, and the row was never
+deleted.
+
+**Fix:** before merging into a dirty proxy entity, rebuild the entity as it was before the edits
+(`restoreOriginals`) and compare THAT with the stored row. If they are equal, nobody else changed
+the row and the local edits stand. If they differ, the existing behaviour is kept: the stored
+values win, which `rereadClearsValues.test.ts` asserts for a change made by another writer.
+
+Covered by `rereadClearsValues.test.ts` ("keeps an unsaved edit in proxy mode when nobody changed
+the stored row") and by the store and soft-delete models.
+
+### #93 — an addition edited before its save stayed dirty after it — **FIXED** (2026-12-11)
+
+```ts
+const [added] = await store.rows.addAsync({ _id: 'a', name: 'n', category: 'tools' });
+added.category = 'food';
+await store.saveChangesAsync();
+await store.hasChangesAsync();   // true: the proxy still records category as changed
+```
+
+`mergeChanges` reset the proxy's change record for updates (`markPersisted`, the #11 fix) but not
+for adds. Every later save re-sent the old edit, and a later re-read compared against the wrong
+"before" state, so #92's fix could not see that the row was unchanged. Fixed by calling
+`markPersisted` on each saved addition. Covered by
+`datastore/src/change-tracking/savedAdditionIsClean.test.ts`.
+
+### #94 — a row edited and then removed in one save came back — **FIXED** (2026-12-11)
+
+```ts
+row.name = 'edited';
+await store.rows.removeAsync(row);
+await store.saveChangesAsync();   // the removal AND an update are sent
+```
+
+Proxy and diff mode sent the row twice: once in `removes`, and once in `updates`, because the
+removal left the entity dirty. What happened next depended on the plugin:
+
+| Plugin | Result |
+| --- | --- |
+| dexie | the delete runs first, then the `put` writes the row back |
+| pouchdb | the tombstone and the update share a `_rev`; the save rejects with the error value `true`, after the delete was applied |
+| memory, sqlite | removed, by luck of statement order |
+
+Immutable mode was already right: `remove` drops the pending patch.
+
+**Fix:** three parts in `ChangeTracker`. `getAttachmentsChanges` skips a row queued for removal.
+`prepareRemovals` sends the row as it is stored (the proxy's originals, the diff snapshot, or the
+immutable canonical), so full-text search still removes the index rows for the old terms. And
+`mergeChanges` marks a removed row clean, so the next save does not send the skipped update and
+write the row back. Covered by `datastore/src/change-tracking/removedRowIsNotUpdated.test.ts` and
+the store model on every plugin.
+
+### Version token restarts at 1 — same defect as #81
+
+The `fc.commands` model of `ConcurrencyDbPlugin` found #81 independently: removing and re-adding a
+row, or an unchecked write, puts the version back to 1, so a stale checked save is accepted. Both
+paths are also pinned by `it.failing` tests in `core/src/plugins/ConcurrencyDbPlugin.model.test.ts`.
+
 
 ## Orientation for a new session
 

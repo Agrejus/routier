@@ -22,7 +22,7 @@ import { clearRemovedValues } from "./clearRemovedValues";
  * object through the proxy would silently do nothing. `isPaused` is left alone — whether
  * tracking is paused is a property of the current operation, not of the save.
  */
-function markPersisted<TEntity extends {}>(entity: InferType<TEntity>) {
+function markPersisted(entity: {}) {
     const tracking = (entity as unknown as ChangeTrackedEntity<{}>).__tracking__;
 
     if (tracking == null) {
@@ -243,6 +243,35 @@ export class ChangeTracker<TEntity extends {}> {
             && this.contentHash(attachment.doc) !== attachment.snapshotHash;
     }
 
+    private persistedStateOf(entity: InferType<TEntity>) {
+        const attachment = this.canonicalAttachments.get(this.schema.getId(entity));
+
+        if (attachment == null) {
+            return entity;
+        }
+
+        const tracking = ChangeTracker.trackingOf(attachment);
+        const restored = tracking?.isDirty === true ? this.restoreOriginals(attachment.doc, tracking.original) : undefined;
+
+        return restored ?? attachment.snapshot ?? attachment.doc;
+    }
+
+    private removedKeys() {
+        return this.removals.length === 0 ? undefined : new Set(this.removals.map(entity => this.schema.getId(entity)));
+    }
+
+    private storedMatchesUneditedState(attachment: Attachment<TEntity>, stored: InferType<TEntity>) {
+        const tracking = ChangeTracker.trackingOf(attachment);
+
+        if (tracking?.isDirty !== true) {
+            return false;
+        }
+
+        const unedited = this.restoreOriginals(attachment.doc, tracking.original);
+
+        return unedited != null && this.schema.compare(unedited, stored);
+    }
+
     /**
      * An attachment's tracking state, without paying the proxy's `get` trap when possible.
      *
@@ -375,6 +404,7 @@ Plugin Document: ${JSON.stringify(add, null, 2)}`
 
             // Let's only map Ids and identities
             this.schema.merge(found, deserializedAdd); // merge needs to map children appropriately
+            markPersisted(found);
 
             result.adds[i] = this.schema.clone(found as InferType<TEntity>);
 
@@ -395,13 +425,27 @@ Plugin Document: ${JSON.stringify(add, null, 2)}`
                 slot.state = "saved";
             }
         }
+
+        this.settleRemovedAttachments();
+
         return result;
+    }
+
+    private settleRemovedAttachments() {
+        for (const removed of this.removals) {
+            const found = this.canonicalAttachments.get(this.schema.getId(removed));
+
+            if (found != null) {
+                markPersisted(found.doc);
+                this.refreshSnapshot(found);
+            }
+        }
     }
 
     prepareRemovals(): InferType<TEntity>[] {
         const entities: InferType<TEntity>[] = new Array(this.removals.length);
         for (let i = 0, length = this.removals.length; i < length; i++) {
-            entities[i] = this.schema.prepare(this.removals[i]);
+            entities[i] = this.schema.prepare(this.persistedStateOf(this.removals[i]));
         }
 
         return entities;
@@ -409,6 +453,7 @@ Plugin Document: ${JSON.stringify(add, null, 2)}`
 
     getAttachmentsChanges(): EntityUpdateInfo<TEntity>[] {
         const changes: EntityUpdateInfo<TEntity>[] = [];
+        const removedKeys = this.removedKeys();
 
         // This loop runs over EVERY attachment on EVERY save, so its body is kept inline and
         // free of anything proportional to attachment count. Two things were measured to
@@ -444,7 +489,7 @@ Plugin Document: ${JSON.stringify(add, null, 2)}`
                 changeType = "propertiesChanged";
             }
 
-            if (changeType === "notModified") {
+            if (changeType === "notModified" || removedKeys?.has(canonicalAttachment.key) === true) {
                 continue;
             }
 
@@ -841,11 +886,7 @@ Plugin Document: ${JSON.stringify(add, null, 2)}`
             }
 
             if (options?.merge === true) {
-                // A diff-tracked attachment with unsaved local edits keeps them: merging a
-                // re-read over the canonical would silently absorb the caller's mutations
-                // into a fresh baseline, and there is no per-property record to protect
-                // them the way the proxy's paused merge does. Local state wins until saved.
-                if (this.isSnapshotDirty(existing)) {
+                if (this.isSnapshotDirty(existing) || this.storedMatchesUneditedState(existing, entity)) {
                     if (tag != null) {
                         this.resolveTagCollection().set(existing, tag);
                     }
