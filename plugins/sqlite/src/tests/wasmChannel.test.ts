@@ -80,6 +80,7 @@ const fakeWorker = (script: (request: WorkerRequest) => Script) => {
                     id: request.id,
                     ok: true,
                     chunk: encoder.take().payload,
+                    seq: index,
                     last: index === step.chunks!.length - 1,
                 });
             });
@@ -174,7 +175,7 @@ describe('failures', () => {
         const pending = channel.send({ kind: 'all', databaseName: 'db', sql: 'x', params: [] });
 
         worker.onmessage?.({
-            data: { id: 0, ok: true, chunk: { version: 1, rowCount: 0, columns: {} }, last: true } as WorkerResponse,
+            data: { id: 0, ok: true, chunk: { version: 1, rowCount: 0, columns: {} }, seq: 0, last: true } as WorkerResponse,
         });
 
         await expect(pending).rejects.toThrow(/carried no plan/);
@@ -190,6 +191,26 @@ describe('failures', () => {
         worker.onerror?.({ message: 'boom' });
 
         await expect(pending).rejects.toThrow(/failed to load/);
+    });
+
+    it.each([
+        ['a repeated chunk', [0, 0, 1]],
+        ['chunks out of order', [1, 0]],
+        ['a missing chunk', [1]],
+    ])('rejects %s rather than resolving with the wrong rows', async (_, order) => {
+        const { worker } = fakeWorker(() => ({}));
+        const channel = new WorkerChannel(worker);
+        const pending = send(channel, idPlan);
+        const encoder = new ChunkEncoder(idPlan);
+        const chunks = [[1, 'a'], [2, 'b']].map((row, seq) => {
+            encoder.appendRow(row);
+
+            return { id: 0, ok: true as const, chunk: encoder.take().payload, seq, last: seq === 1 };
+        });
+
+        order.forEach(seq => worker.onmessage?.({ data: chunks[seq] }));
+
+        await expect(pending).rejects.toThrow(/arrived where chunk \d+ was due/);
     });
 
     it('ignores a reply for a request it is not waiting on', async () => {
@@ -236,6 +257,7 @@ describe('retrying without a plan', () => {
                         data: {
                             id: request.id,
                             ok: true,
+                            seq: 0,
                             last: true,
                             chunk: {
                                 version: TRANSFER_VERSION,
