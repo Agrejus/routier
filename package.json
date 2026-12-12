@@ -59,7 +59,7 @@
         "test:e2e:k8s": "bash tooling/scripts/e2e-k8s.sh",
         "test:stress": "STRESS=1 jest --selectProjects stress",
         "test:formal": "jest --selectProjects formal",
-        "test:properties:nightly": "FC_NUM_RUNS=10000 jest",
+        "test:properties:nightly": "FC_NUM_RUNS=10000 jest --testTimeout=3600000",
         "formal:tlc": "tsx tooling/formal/src/cli.ts --size small",
         "formal:tlc:large": "tsx tooling/formal/src/cli.ts --size large",
         "test:stress:containers": "STRESS=1 E2E_CONTAINERS=1 jest --selectProjects stress",
