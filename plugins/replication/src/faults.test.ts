@@ -17,6 +17,7 @@ type Op =
     | { readonly op: 'sync' | 'read' | 'readWhileSyncing' };
 
 const COLLECTION = 'swrHardening';
+const RUNS = fc.readConfigureGlobal().numRuns ?? 100;
 const realFetch = globalThis.fetch;
 
 const byId = (left: Row, right: Row) => (left.id < right.id ? -1 : left.id > right.id ? 1 : 0);
@@ -221,7 +222,7 @@ describe('replication under injected network faults against the sync server', ()
         }));
 
         expect([seen.drop, seen['lose-ack'], seen.duplicate, seen.delay].every((count) => count > 0)).toBe(true);
-    }, 120000);
+    }, 60000 + RUNS * 300);
 
     it.failing('keeps a newer edit when a timed-out request for an older one reaches the server late', async () => {
         const { plugin, swrStore, drain } = open();

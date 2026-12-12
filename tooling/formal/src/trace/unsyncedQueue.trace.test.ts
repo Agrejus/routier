@@ -111,7 +111,7 @@ describe("UnsyncedQueue trace checking", () => {
         const result = await check(traces);
 
         expect(result.verdict.kind).toBe("passed");
-    }, TLC_TIMEOUT_MS);
+    }, TLC_TIMEOUT_MS + (fc.readConfigureGlobal().numRuns ?? 100) * 100);
 
     it("rejects a trace in which a confirm drops a newer edit", async () => {
         const world = await record(scenarios["an edit made while its row is in flight stays queued"] ?? { start: PRESENT, ops: [] });
