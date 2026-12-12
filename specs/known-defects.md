@@ -1,7 +1,7 @@
 # Known defects
 
-Status: 72 of 72 fixed.
-Date: 2026-09-15
+Status: 74 of 74 fixed.
+Date: 2026-12-11
 
 Defects 1–10 came from the functional test program. #11–#13 came from the stress program
 (`tooling/stress/`, see `specs/stress-testing.md`) and are the reason it exists: all three are
@@ -1760,6 +1760,37 @@ measurement is not a test"). Its bounds were also too loose to catch a real regr
 against ~0.3 ms, and 25 µs per entity against ~4 µs. The numbers it printed were hidden unless it
 failed. Timing belongs in `npm run benchmark`, which compares against recorded baselines with a
 tolerance.
+
+## #73 — an asynchronous pipeline failure hung the caller and threw into the processor — **FIXED** (2026-12-11)
+
+`TrampolinePipeline` and `WorkPipeline` reported a failure by throwing from the step callback,
+relying on the trampoline loop to catch it. That only works when the callback runs synchronously.
+When a processor calls back later (a timer, a promise, a driver callback), the loop has already
+exited. The throw became an uncaught exception in the processor's own code, and `done` was never
+called, so the caller waited forever.
+
+This was reachable in production through `WorkPipeline`. PouchDB's `bulkDocs` error path and
+`EphemeralDataPlugin`'s `collection.load` both call back asynchronously.
+
+Found by the fast-check property in `core/src/pipeline/TrampolinePipeline.properties.test.ts`.
+Fixed in `core/src/pipeline/TrampolinePipeline.ts`: when the trampoline is not running, the
+callback reports `done(currentData, error)` (or `done(Result.error(...))`) and returns.
+
+Pinned by three tests in `TrampolinePipeline.test.ts`: "reports an error a processor passes back
+asynchronously", "does not throw an asynchronous failure back into the processor" and "reports a
+work pipeline error a unit passes back asynchronously".
+
+## #74 — overlapping runs of one pipeline shared an error flag — **FIXED** (2026-12-11)
+
+`_hasErrored` lived on the instance and was reset at the start of each `filter()`. The datastore
+keeps one `prepareChanges` and one `afterPersist` pipeline per store, and the stress suite
+`s4-concurrency-one-store` names this risk. When two runs overlapped and one failed, the other
+stopped at its next step without calling `done`, so it hung. A new run starting also cleared an
+older run's flag.
+
+Found by the same property file as #73. Fixed by making the flag a local of each `filter()` call,
+in both classes. Pinned by "finishes a pending run when another run on the same instance fails"
+and its `WorkPipeline` twin.
 
 ## Orientation for a new session
 

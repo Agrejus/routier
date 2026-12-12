@@ -14,11 +14,10 @@ type TrampolineStep<TData> = () => StepResult<TData>;
 
 export class TrampolinePipeline<TInitial, TCurrent = TInitial> {
     private _list: Processor<any, any>[] = [];
-    private _hasErrored: boolean = false; // Flag to prevent calling done on error
 
     filter<TFinal>(initialData: TInitial, done: (data: TFinal, error?: any) => void) {
 
-        this._hasErrored = false; // Reset error flag on new execution
+        let hasErrored = false;
 
         if (this._list.length === 0) {
             done(initialData as unknown as TFinal);
@@ -33,7 +32,7 @@ export class TrampolinePipeline<TInitial, TCurrent = TInitial> {
             // --- Revised Completion Logic --- (Moved up for clarity)
             const finalStepSentinel = (): StepResult<any> => { // A special step function for the very end
                 // Only call done if no error has occurred
-                if (!this._hasErrored) {
+                if (!hasErrored) {
                     done(currentData as TFinal);
                 }
                 return null; // Stop the trampoline
@@ -41,7 +40,7 @@ export class TrampolinePipeline<TInitial, TCurrent = TInitial> {
 
             const createStepRevised = (idx: number): TrampolineStep<any> => {
                 return () => {
-                    if (this._hasErrored) return null; // Stop if an error occurred elsewhere
+                    if (hasErrored) return null; // Stop if an error occurred elsewhere
 
                     if (idx >= this._list.length) {
                         return finalStepSentinel(); // Execute the dedicated final step
@@ -54,14 +53,17 @@ export class TrampolinePipeline<TInitial, TCurrent = TInitial> {
 
                     try {
                         processor(currentData, (result, error) => {
-                            // --- Error Handling ---
                             if (error) {
                                 logger.error(`Error reported by processor at index ${idx}:`, error);
-                                this._hasErrored = true; // Set flag
-                                // Throw the error to be caught by outer try...catch blocks
+                                hasErrored = true;
+
+                                if (isRunning === false) {
+                                    done(currentData as TFinal, error);
+                                    return;
+                                }
+
                                 throw error;
                             }
-                            // --- /Error Handling ---
 
                             // If no error, proceed as before
                             currentData = result;
@@ -78,9 +80,9 @@ export class TrampolinePipeline<TInitial, TCurrent = TInitial> {
                             }
                         });
                     } catch (error) {
-                        if (!this._hasErrored) { // Check flag to avoid double logging if error was from callback
+                        if (!hasErrored) { // Check flag to avoid double logging if error was from callback
                             logger.error(`Error thrown by processor at index ${idx} or its callback:`, error);
-                            this._hasErrored = true;
+                            hasErrored = true;
                         }
                         // Rethrow to be caught by the trampoline's catch block
                         throw error;
@@ -109,16 +111,16 @@ export class TrampolinePipeline<TInitial, TCurrent = TInitial> {
                 while (currentStep !== null) {
                     try {
                         // Stop immediately if an error was flagged elsewhere
-                        if (this._hasErrored) {
+                        if (hasErrored) {
                             currentStep = null;
                             break;
                         }
                         currentStep = currentStep(); // Execute step, get next step or null
                     } catch (trampolineError) {
                         // Catch errors propagated from step execution (processor or callback errors)
-                        if (!this._hasErrored) { // Avoid double logging
+                        if (!hasErrored) { // Avoid double logging
                             logger.error("Error during trampoline step execution:", trampolineError);
-                            this._hasErrored = true;
+                            hasErrored = true;
                         }
                         currentStep = null; // Stop the loop
 
@@ -132,7 +134,7 @@ export class TrampolinePipeline<TInitial, TCurrent = TInitial> {
                         // on and no way to time out.
                         //
                         // `done` runs exactly once per execution: this path returns
-                        // immediately, and finalStepSentinel checks `_hasErrored` before
+                        // immediately, and finalStepSentinel checks `hasErrored` before
                         // reporting success, so the two are mutually exclusive.
                         isRunning = false;
                         done(currentData as TFinal, trampolineError);
@@ -181,11 +183,10 @@ export type UnitOfWork = (done: CallbackResult<never>) => void;
  */
 export class WorkPipeline {
     private unitsOfWork: UnitOfWork[] = [];
-    private _hasErrored: boolean = false; // Flag to prevent calling done on error
 
     filter(done: CallbackResult<never>) {
 
-        this._hasErrored = false; // Reset error flag on new execution
+        let hasErrored = false;
 
         if (this.unitsOfWork.length === 0) {
             done(Result.success());
@@ -199,7 +200,7 @@ export class WorkPipeline {
             // --- Revised Completion Logic --- (Moved up for clarity)
             const finalStepSentinel = (): StepResult<never> => { // A special step function for the very end
                 // Only call done if no error has occurred
-                if (!this._hasErrored) {
+                if (!hasErrored) {
                     done(Result.success());
                 }
                 return null; // Stop the trampoline
@@ -207,7 +208,7 @@ export class WorkPipeline {
 
             const createStepRevised = (idx: number): TrampolineStep<any> => {
                 return () => {
-                    if (this._hasErrored) return null; // Stop if an error occurred elsewhere
+                    if (hasErrored) return null; // Stop if an error occurred elsewhere
 
                     if (idx >= this.unitsOfWork.length) {
                         return finalStepSentinel(); // Execute the dedicated final step
@@ -220,14 +221,17 @@ export class WorkPipeline {
 
                     try {
                         processor((result) => {
-                            // --- Error Handling ---
                             if (result.ok === Result.ERROR) {
                                 logger.error(`Error reported by AsyncPipeline at index ${idx}:`, result.error);
-                                this._hasErrored = true; // Set flag
-                                // Throw the error to be caught by outer try...catch blocks
+                                hasErrored = true;
+
+                                if (isRunning === false) {
+                                    done(Result.error(result.error));
+                                    return;
+                                }
+
                                 throw result.error;
                             }
-                            // --- /Error Handling ---
 
                             // If no error, proceed as before
                             index = idx + 1; // Update index for the next step
@@ -243,9 +247,9 @@ export class WorkPipeline {
                             }
                         });
                     } catch (error) {
-                        if (!this._hasErrored) { // Check flag to avoid double logging if error was from callback
+                        if (!hasErrored) { // Check flag to avoid double logging if error was from callback
                             logger.error(`Error thrown by processor at index ${idx} or its callback:`, error);
-                            this._hasErrored = true;
+                            hasErrored = true;
                         }
                         // Rethrow to be caught by the trampoline's catch block
                         throw error;
@@ -274,16 +278,16 @@ export class WorkPipeline {
                 while (currentStep !== null) {
                     try {
                         // Stop immediately if an error was flagged elsewhere
-                        if (this._hasErrored) {
+                        if (hasErrored) {
                             currentStep = null;
                             break;
                         }
                         currentStep = currentStep(); // Execute step, get next step or null
                     } catch (trampolineError) {
                         // Catch errors propagated from step execution (processor or callback errors)
-                        if (!this._hasErrored) { // Avoid double logging
+                        if (!hasErrored) { // Avoid double logging
                             logger.error("Error during trampoline step execution:", trampolineError);
-                            this._hasErrored = true;
+                            hasErrored = true;
                         }
                         currentStep = null; // Stop the loop
 
