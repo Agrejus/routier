@@ -1,10 +1,9 @@
 import { describe, it, expect } from '@jest/globals';
 import { ConcurrencyDbPlugin } from './ConcurrencyDbPlugin';
-import { EphemeralDataPlugin } from './EphemeralDataPlugin';
+import { SharedMemoryPlugin } from './scheduledPlugin.test.helpers';
 import { CompiledSchema, etags, InferType, s } from '../schema';
-import { BulkPersistChanges, MemoryDataCollection, SchemaCollection } from '../collections';
-import { PluginEventCallbackResult, PluginEventResult } from '../results';
-import { DbPluginBulkPersistEvent, DbPluginEvent } from './types';
+import { BulkPersistChanges, SchemaCollection } from '../collections';
+import { DbPluginBulkPersistEvent } from './types';
 
 const accounts = s.define("concurrency_accounts", {
     id: s.string().key(),
@@ -19,31 +18,6 @@ const versioned = s.define("concurrency_versioned", {
 
 type Account = InferType<typeof accounts>;
 type Versioned = InferType<typeof versioned>;
-
-class SharedMemoryPlugin extends EphemeralDataPlugin {
-    private readonly collections = new Map<CompiledSchema<{}>["id"], MemoryDataCollection>();
-
-    constructor() {
-        super("concurrency-test-db");
-    }
-
-    protected resolveCollection<TEntity extends {}>(schema: CompiledSchema<TEntity>): MemoryDataCollection {
-        const found = this.collections.get(schema.id);
-
-        if (found != null) {
-            return found;
-        }
-
-        const created = new MemoryDataCollection(schema);
-        this.collections.set(schema.id, created);
-
-        return created;
-    }
-
-    destroy(event: DbPluginEvent, done: PluginEventCallbackResult<never>): void {
-        done(PluginEventResult.success(event.id));
-    }
-}
 
 const schemas = new SchemaCollection();
 schemas.set(accounts.id, accounts);

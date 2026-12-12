@@ -1,6 +1,6 @@
 # Known defects
 
-Status: 73 of 73 fixed.
+Status: 73 of 75 fixed.
 Date: 2026-12-11
 
 Defects 1–10 came from the functional test program. #11–#13 came from the stress program
@@ -1787,6 +1787,61 @@ was in flight. Writes to other schemas do not stop it.
 Pinned by `core/src/plugins/CacheDbPlugin.schedule.test.ts`: a fixed `fc.schedulerFor` order
 replays the trace on the real plugin, and an `fc.scheduler` property checks that once every read
 and write has finished, a read returns what the store holds.
+
+## #74 — a version token that comes back lets a stale checked write through — **OPEN** (2026-12-11)
+
+`ConcurrencyDbPlugin` accepts an update when the stored `__version` equals the version this store
+last saw. That only proves nothing changed if a row never holds the same version twice. Two paths
+give a row a version it held before:
+
+1. **Remove and add again.** An add always starts at version 1.
+2. **An unchecked update.** A store with no observation for the row writes version 1. That is a
+   store that never read the row, or one retrying after a conflict without a re-read (pinned as
+   intended by `datastore/src/collections/OptimisticConcurrency.test.ts`).
+
+Either way, another store that read the row at that version earlier now passes the check:
+
+```
+store A: read v1 (balance 0) ─────────────────────────────────► update to 1: accepted
+store B:            read v1 ──► remove ──► add (balance 50, v1)
+```
+
+A's update was computed from a row that no longer exists, and B's 50 is overwritten with no error.
+In the second path the version also goes down (2 back to 1), so "the version only grows" is false too.
+
+**Found by the T3 model** (`tooling/formal/tla/OptimisticConcurrency`). `MC_small.cfg` passes when
+every update is checked and no row is removed and added again. `MC_reincarnation.cfg` and
+`MC_unchecked.cfg` turn each path on, and TLC finds a lost checked update in 12 and 16 steps.
+`OptimisticConcurrency.test.ts` asserts both still fail; flip them when this is fixed.
+
+**Why it is not fixed here:** the fix is a token that never repeats for a row, for example a random
+53-bit number or a per-store prefix, instead of `1` and `expected + 1`. That changes the stored value
+on every backend, and the SQLite and PostgreSQL tests that read `__version` back. It needs a design
+decision first.
+
+Pinned by two `it.failing` tests in `core/src/plugins/ConcurrencyDbPlugin.schedule.test.ts`. The
+same file's `fc.scheduler` property shows the checked path is sound: two writers racing and retrying
+from a fresh read lose no increment.
+
+## #75 — the in-process plugins add back a removed row on a checked update — **OPEN** (2026-12-11)
+
+`EphemeralDataPlugin.bulkPersist` (memory, file-system, browser-storage) checks a concurrency
+payload only when the row is still stored:
+
+```ts
+if (stored != null && stored[concurrency.column] !== concurrency.expected) {
+```
+
+So when store B removes a row and store A then saves an update it computed before the remove, A's
+save succeeds and `collection.update` writes the row back. B's remove is lost with no error. SQLite
+and PostgreSQL run `UPDATE ... WHERE id = ? AND "__version" = ?`, match zero rows, and reject the
+save, so the backends disagree.
+
+**Found while writing the T3 model**, which follows the SQL behaviour. Pinned by an `it.failing`
+test in `core/src/plugins/ConcurrencyDbPlugin.schedule.test.ts`.
+
+**Fix (not made here, the file is outside this change):** treat a missing row as a conflict when the
+update carries a concurrency payload: `stored == null || stored[concurrency.column] !== concurrency.expected`.
 
 ## Orientation for a new session
 

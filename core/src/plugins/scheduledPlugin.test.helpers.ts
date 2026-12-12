@@ -26,6 +26,10 @@ export class SharedMemoryPlugin extends EphemeralDataPlugin {
         return created;
     }
 
+    storedRows<TEntity extends {}>(schema: CompiledSchema<TEntity>): readonly Record<string, unknown>[] {
+        return this.resolveCollection(schema).records;
+    }
+
     destroy(event: DbPluginEvent, done: PluginEventCallbackResult<never>): void {
         done(PluginEventResult.success(event.id));
     }
