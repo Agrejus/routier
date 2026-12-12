@@ -1,7 +1,24 @@
 # Formal and Property Testing
 
-Status: Proposal
+Status: Implemented. Heavy runs (mutation, 10,000-case runs, large TLC models, long fuzzing) still to run.
 Date: 2026-12-11
+
+## Where things live
+
+| Kind | Location | Run |
+| --- | --- | --- |
+| TLA+ models | `tooling/formal/tla/<Name>/` (8 models) | `npm run formal:tlc`, `npm run formal:tlc:large` |
+| Trace checking | `tooling/formal/src/trace/` | `npm run test:formal` |
+| Linearizability | `tooling/formal/src/linearizability.ts` | `npm run test:formal` |
+| Statecharts | `tooling/formal/charts/`, tests in `*.chart.test.ts` | `npx jest` |
+| Chart diagrams | `docs/concepts/lifecycle-charts.md` | checked by `npm run test:formal` |
+| Shared arbitraries | `tooling/test-utils/src/arbitraries/` | |
+| Store model kit | `tooling/test-utils/src/storeModel/` | `npx jest` |
+| Query property kit | `tooling/test-utils/src/queryProperties.ts` | `npx jest` |
+| Property tests | `*.properties.test.ts`, `*.metamorphic.test.ts`, `*.model.test.ts`, `*.schedule.test.ts` | `npx jest`; nightly `npm run test:properties:nightly` |
+| Fuzzing | `tooling/formal/fuzz/` | `npm run fuzz -- expression --seconds 600` |
+
+The defects these checks found are #73 to #103 in `specs/known-defects.md`.
 
 ## Summary
 
