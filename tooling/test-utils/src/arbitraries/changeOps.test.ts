@@ -11,6 +11,7 @@ import {
     pickCandidate,
     removeOpArbitrary,
     required,
+    runsAtLeast,
     seedRowsArbitrary,
     sortedRows,
     updateOpArbitrary,
@@ -112,6 +113,22 @@ describe('changeOps', () => {
     describe('describeChange', () => {
         it('shows the field and its JSON value', () => {
             expect(describeChange({ field: 'name', value: 'x' })).toBe('name="x"');
+        });
+    });
+
+    describe('runsAtLeast', () => {
+        it.each([
+            [10, 100, 100],
+            [250, 100, 250],
+            [250, 10_000, 10_000],
+        ])('raises a floor of %i to the global %i runs as %i', (floor, global, expected) => {
+            const previous = fc.readConfigureGlobal();
+            fc.configureGlobal({ ...previous, numRuns: global });
+            try {
+                expect(runsAtLeast(floor)).toBe(expected);
+            } finally {
+                fc.configureGlobal(previous);
+            }
         });
     });
 });

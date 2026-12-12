@@ -4,6 +4,7 @@ import path from 'node:path';
 import { afterAll } from '@jest/globals';
 import { uuidv4 } from '@routier/core';
 import { describeStoreModel } from '@routier/test-utils/storeModel/describeStoreModel';
+import { configuredRuns } from '@routier/test-utils/arbitraries/changeOps';
 import { PGliteDbPlugin } from '../index';
 import { whenPGliteCanRun } from './vmModules';
 
@@ -16,5 +17,5 @@ afterAll(() => {
 whenPGliteCanRun('store model: pglite', () => describeStoreModel(
     'pglite',
     () => new PGliteDbPlugin(path.join(root, uuidv4())),
-    { numRuns: 10 },
+    { numRuns: Math.ceil(configuredRuns() / 10) },
 ));

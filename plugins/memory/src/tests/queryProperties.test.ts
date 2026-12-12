@@ -5,6 +5,7 @@ import { s } from '@routier/core/schema';
 import { DataStore } from '@routier/datastore';
 import { MemoryPlugin } from '../MemoryPlugin';
 import { FilterComparator, compileFilter, filterSource } from '@routier/test-utils/arbitraries/filter';
+import { runsAtLeast } from '@routier/test-utils/arbitraries/changeOps';
 
 /**
  * Property-based differential testing for query translation.
@@ -88,7 +89,7 @@ describe('query properties (fast-check)', () => {
 
                 expect(asMultiset(actual)).toEqual(asMultiset(expected));
             }),
-            { numRuns: 250 },
+            { numRuns: runsAtLeast(250) },
         );
     });
 
@@ -101,7 +102,7 @@ describe('query properties (fast-check)', () => {
 
                 expect(actual).toBe(seededRows.filter(predicate).length);
             }),
-            { numRuns: 150 },
+            { numRuns: runsAtLeast(150) },
         );
     });
 
@@ -114,7 +115,7 @@ describe('query properties (fast-check)', () => {
 
                 expect(actual).toBe(seededRows.some(predicate));
             }),
-            { numRuns: 150 },
+            { numRuns: runsAtLeast(150) },
         );
     });
 
@@ -132,7 +133,7 @@ describe('query properties (fast-check)', () => {
                     expect(seeded.has(key)).toBe(true);
                 }
             }),
-            { numRuns: 150 },
+            { numRuns: runsAtLeast(150) },
         );
     });
 
@@ -147,7 +148,7 @@ describe('query properties (fast-check)', () => {
                 // which a differential check against an equally-wrong reference would miss.
                 expect(matching.length + negated.length).toBe(seededRows.length);
             }),
-            { numRuns: 120 },
+            { numRuns: runsAtLeast(120) },
         );
     });
 });

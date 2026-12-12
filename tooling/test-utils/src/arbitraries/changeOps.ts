@@ -28,6 +28,8 @@ export const MODEL_ID_COUNT = 6;
 
 export const configuredRuns = (): number => fc.readConfigureGlobal().numRuns ?? 100;
 
+export const runsAtLeast = (floor: number): number => Math.max(floor, configuredRuns());
+
 const idArbitrary = fc.integer({ min: 0, max: MODEL_ID_COUNT - 1 }).map(index => `row-${index}`);
 
 const nameArbitrary = fc.string({ maxLength: 6 });

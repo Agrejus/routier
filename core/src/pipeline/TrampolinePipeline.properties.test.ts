@@ -238,7 +238,6 @@ describe("TrampolinePipeline properties", () => {
 
                 expect(outcome).toEqual({ calls: 1, data: length, error: undefined });
             }),
-            { numRuns: 20 },
         );
     });
 
