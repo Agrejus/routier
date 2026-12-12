@@ -307,14 +307,40 @@ export class HttpSwrDbPlugin implements IDbPlugin {
      * rolled back. Never automatic: the server already said this cannot work.
      */
     async retryDeadLetters(): Promise<{ revived: number; outcome: SyncOutcome }> {
-        const revived = await this.unsyncedQueue.revive(await this.unsyncedQueue.getDeadLetters());
+        const dead = await this.unsyncedQueue.getDeadLetters();
+        const revived = await this.unsyncedQueue.revive(dead);
 
         if (revived === 0) {
             return { revived, outcome: NOTHING_DELIVERED };
         }
 
+        await this.showRevived(dead).catch((error) =>
+            logger.warn('[HttpSwrDbPlugin] could not show the revived changes locally', { error }));
         logger.info('[HttpSwrDbPlugin] retrying dead-lettered changes', { revived });
         return { revived, outcome: await this.syncNow() };
+    }
+
+    private async showRevived(revived: UnsyncedQueueRow[]): Promise<void> {
+        for (const collectionName of new Set(revived.map((row) => row.collectionName))) {
+            const schema = this.schemasByCollection.get(collectionName);
+
+            if (schema == null) {
+                continue;
+            }
+
+            const keys = new Set(revived.filter((row) => row.collectionName === collectionName).map((row) => row.recordIds));
+
+            await this.storeMutex.run(collectionName, async () => {
+                const { units } = await this.unsyncedQueue.getUnsyncedEntitiesForFlush(collectionName);
+                const shown = units.filter((unit) => unit.rows.some((row) => keys.has(row.recordIds)));
+
+                await this.applyRevalidatePersist(schemasOf(schema), schema, {
+                    adds: [],
+                    updates: shown.filter((unit) => unit.kind !== 'remove').map((unit) => ({ entity: unit.entity, changeType: 'markedDirty' as const, delta: {} })),
+                    removes: shown.filter((unit) => unit.kind === 'remove').map((unit) => unit.entity),
+                });
+            });
+        }
     }
 
     query<TRoot extends {}, TShape>(

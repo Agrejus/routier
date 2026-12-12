@@ -1,7 +1,7 @@
 # Known defects
 
-Status: 72 of 72 fixed.
-Date: 2026-09-15
+Status: 74 of 74 fixed.
+Date: 2026-12-11
 
 Defects 1–10 came from the functional test program. #11–#13 came from the stress program
 (`tooling/stress/`, see `specs/stress-testing.md`) and are the reason it exists: all three are
@@ -1760,6 +1760,47 @@ measurement is not a test"). Its bounds were also too loose to catch a real regr
 against ~0.3 ms, and 25 µs per entity against ~4 µs. The numbers it printed were hidden unless it
 failed. Timing belongs in `npm run benchmark`, which compares against recorded baselines with a
 tolerance.
+
+## #73 — retrying dead letters replayed a change that a newer one had already replaced — **FIXED** (2026-12-11)
+
+Found by the TLA+ model of the unsynced queue (`tooling/formal/tla/UnsyncedQueue`, T1).
+
+The steps: remove row X; the server refuses it, so the queue dead-letters the remove. Add X
+again; that add is sent and confirmed. Later the app calls `retryDeadLetters()`. The old remove
+comes back to life, goes out, and the server deletes X. The newer add, which the caller was told
+had synced, is gone.
+
+**Cause:** a confirmed flush settles through `UnsyncedQueue.removeRows`, which removed only the
+rows the flush had sent. A dead row is never sent, so it outlived every newer change to its row.
+`removeMany` already retired older rows by `seq`, but nothing in the plugin calls it.
+
+**Fix:** `removeRows` now also retires every row for the same entity whose `seq` is at or below
+the newest confirmed `seq`, the same rule `removeMany` uses. A row enqueued after the flush read
+the queue has a higher `seq` and stays.
+
+Pinned by `HttpSwrDbPlugin.deadLetters.test.ts`, `UnsyncedQueue.observer.test.ts`, and a
+trace-checking scenario in `tooling/formal/src/trace/unsyncedQueue.trace.test.ts`.
+
+---
+
+## #74 — a retried dead letter stayed hidden behind the server's row — **FIXED** (2026-12-11)
+
+Found by the same model.
+
+Once a change is dead-lettered it stops shielding its row, so the next revalidate puts the
+server's copy back in the local store. That is correct. But `retryDeadLetters()` then made the
+change pending again without putting it back in the local store. Until the retry reached the
+server, the app showed the server's row while a different local change waited to be sent. Offline,
+that could last a long time.
+
+**Fix:** `retryDeadLetters()` writes the revived changes back into the local store before it
+flushes: the newest queued value for an update or add, and a removal for a remove. It holds the
+collection's store lock, so a revalidate cannot interleave. A collection with no known schema is
+skipped, and a store that refuses the write only logs a warning; the retry still goes out.
+
+Pinned by `HttpSwrDbPlugin.deadLetters.test.ts`.
+
+---
 
 ## Orientation for a new session
 
