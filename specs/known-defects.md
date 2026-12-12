@@ -1,6 +1,6 @@
 # Known defects
 
-Status: 73 of 75 fixed.
+Status: 74 of 76 fixed.
 Date: 2026-12-11
 
 Defects 1–10 came from the functional test program. #11–#13 came from the stress program
@@ -1842,6 +1842,31 @@ test in `core/src/plugins/ConcurrencyDbPlugin.schedule.test.ts`.
 
 **Fix (not made here, the file is outside this change):** treat a missing row as a conflict when the
 update carries a concurrency payload: `stored == null || stored[concurrency.column] !== concurrency.expected`.
+
+## #76 — a view wrote after it was disposed when its write was queued behind another view's — **FIXED** (2026-12-11)
+
+`View` checks `isDisposed` before it reads and again when the read answers, so a reconcile in
+flight stops instead of writing (#67). But the write itself waits in the per-plugin chain behind
+other views' writes, and that wait was not checked:
+
+```
+view A: read answers ──► write queued ─────────────────────► write runs (A is disposed)
+view B: read answers ──► write runs ──► write lands
+caller:                        dispose A
+```
+
+So a disposed view still wrote once. When the whole store is disposed, that write reaches a plugin
+that has already closed, which is the failure #67 was about.
+
+**Found by the T8 model** (`tooling/formal/tla/ViewWrites`). `MC_beforeFix.cfg` keeps the old
+design, and `ViewWrites.test.ts` asserts TLC still finds the violation there and passes
+`MC_small.cfg`. An `fc.scheduler` test reproduced it on the real `View` with two views over one
+plugin.
+
+**Fix:** the queued work checks `isDisposed` when its turn comes and resolves without writing.
+
+Pinned by `datastore/src/views/View.schedule.test.ts`: a fixed `fc.schedulerFor` order replays the
+trace, and an `fc.scheduler` property checks that no view writes after its dispose.
 
 ## Orientation for a new session
 
