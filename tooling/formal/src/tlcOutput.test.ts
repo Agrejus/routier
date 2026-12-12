@@ -23,6 +23,10 @@ describe("parseTlcOutput", () => {
         expect(parseTlcOutput(passing)).toEqual({ kind: "passed", distinctStates: 17 });
     });
 
+    it("reads a state count with thousands separators", () => {
+        expect(parseTlcOutput("Model checking completed. No error has been found.\n1,093,528 distinct states found")).toEqual({ kind: "passed", distinctStates: 1093528 });
+    });
+
     it("reports zero states when the count line is missing", () => {
         expect(parseTlcOutput("Model checking completed. No error has been found.")).toEqual({ kind: "passed", distinctStates: 0 });
     });
@@ -38,6 +42,7 @@ describe("parseTlcOutput", () => {
     it.each([
         ["Error: Temporal properties were violated.", "Error: Temporal properties were violated."],
         ["Error: Action property VersionGrows of the next-state relation is violated.", "VersionGrows"],
+        ["Error: Action property VersionGrows is violated.", "VersionGrows"],
         ["Error: Deadlock reached.", "Error: Deadlock reached."],
         ["Error: Assumption SmallModel is false.", "SmallModel"],
     ])("recognises %s", (line, property) => {

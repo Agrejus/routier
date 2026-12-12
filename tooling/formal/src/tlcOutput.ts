@@ -4,11 +4,11 @@ export type TlcVerdict =
     | { readonly kind: "failed"; readonly reason: string };
 
 const NO_ERROR = "Model checking completed. No error has been found.";
-const DISTINCT_STATES = /(\d+) distinct states found/;
+const DISTINCT_STATES = /([\d,]+) distinct states found/;
 const VIOLATIONS: readonly RegExp[] = [
     /Error: Invariant (\S+) is violated\./,
     /Error: Temporal properties were violated\./,
-    /Error: Action property (\S+) of the next-state relation is violated\./,
+    /Error: Action property (\S+) (?:of the next-state relation )?is violated\./,
     /Error: Deadlock reached\./,
     /Error: Assumption (\S+) is false\./,
 ];
@@ -39,7 +39,7 @@ export const parseTlcOutput = (output: string): TlcVerdict => {
     }
     if (output.includes(NO_ERROR)) {
         const match = DISTINCT_STATES.exec(output);
-        return { kind: "passed", distinctStates: match === null ? 0 : Number(match[1]) };
+        return { kind: "passed", distinctStates: match === null ? 0 : Number((match[1] ?? "0").replaceAll(",", "")) };
     }
     const errorLine = output.split("\n").find(line => line.startsWith("Error") || line.includes("***"));
     return { kind: "failed", reason: errorLine ?? "TLC ended without a verdict" };
