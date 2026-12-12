@@ -1,7 +1,7 @@
 # Known defects
 
-Status: 72 of 72 fixed.
-Date: 2026-09-15
+Status: 75 of 78 fixed. Open: #73, #76, #78.
+Date: 2026-12-11
 
 Defects 1–10 came from the functional test program. #11–#13 came from the stress program
 (`tooling/stress/`, see `specs/stress-testing.md`) and are the reason it exists: all three are
@@ -1760,6 +1760,87 @@ measurement is not a test"). Its bounds were also too loose to catch a real regr
 against ~0.3 ms, and 25 µs per entity against ~4 µs. The numbers it printed were hidden unless it
 failed. Timing belongs in `npm run benchmark`, which compares against recorded baselines with a
 tolerance.
+
+## Statechart defects (#73–#78) — found 2026-12-11
+
+Found by the statechart tests (`tooling/formal/charts/`, drawn in
+`docs/concepts/lifecycle-charts.md`). Each chart path fires events at the real code and checks
+the state after every step, and paths cover every pair of consecutive transitions. All six are
+ordering bugs: each needs a second event to land while the first is still in flight.
+
+## #73 — destroying a file-system collection during a read brings its rows back — **OPEN**
+
+`FileSystemDbCollection.destroy` unlinks the file and clears the in-memory view. A `load()` whose
+`readFile` started before the destroy finishes after it, hydrates the destroyed rows and sets
+`loadState` to `loaded`. The next save writes them back to disk.
+
+Pinned by `it.failing` in `plugins/file-system/src/tests/destroyDuringLoad.test.ts` and by the
+`loading -DESTROY-> destroyed` paths of the file-system load chart.
+
+Not reachable through `FileSystemPlugin.destroy`, which drops the registry entry rather than
+destroying the collection. Left open because a correct fix needs loads to wait for a destroy that
+is in progress, not just a flag: a load that starts between the destroy starting and the unlink
+finishing reads the file that is about to go.
+
+## #74 — `FileSystemPlugin.destroy` failed with `ENOTEMPTY` while a save was in flight — **FIXED** (2026-12-11)
+
+`destroy` removed the database directory with `fs.rm(..., { recursive: true })`. A save still in
+flight wrote its temp file into the directory during the removal, so `rm` failed with
+`ENOTEMPTY` and the database survived. Seen through the public API: `saveChangesAsync()` not
+awaited, then `destroyAsync()`.
+
+Fixed by tracking each database's writes in flight. `destroy` waits for them to settle before it
+removes the directory. Pinned by `plugins/file-system/src/tests/destroyDuringWrite.test.ts` and
+the `busy -DESTROY-> destroyed` paths of the plugin lifecycle chart.
+
+## #75 — a removed entity stayed attached and an edit wrote it back — **FIXED** (2026-12-11)
+
+Saving a removal deleted the row but left the entity in the change tracker's attachments.
+Editing the old reference marked it dirty, and the next save sent an update for the deleted row.
+Upserting plugins (memory, Dexie, file-system) recreated it.
+
+Fixed in `ChangeTracker.mergeChanges`: once a save that removed entities succeeds, they are
+detached. This runs before the adds are merged, so a remove and re-add of one key in a single
+save keeps the new row. Pinned by `datastore/src/change-tracking/removedEntity.test.ts` and the
+`deleted` state of the entity change tracking chart.
+
+## #76 — an edit made while a save is in flight is reverted and never saved — **OPEN**
+
+With an asynchronous plugin, `entity.name = "v2"` between `saveChangesAsync()` and its
+completion is lost. `mergeChanges` merges the persisted row (still `v1`) back into the entity
+and `markPersisted` clears its tracked changes. The entity reads `v1` again, `hasChanges()` is
+false, and no later save sends `v2`. A synchronous plugin hides it, because its save finishes
+before the caller's next statement.
+
+Pinned by `it.failing` in `datastore/src/change-tracking/editDuringSave.test.ts` and the
+`editedWhileSaving -SAVED-> dirty` paths of the entity change tracking chart.
+
+Left open because the fix changes what a merge does. The tracker has to remember which values
+each save sent, then keep any change made since, with nested paths included. That deserves its
+own review.
+
+## #77 — a re-query that landed after unsubscribe still called back — **FIXED** (2026-12-11)
+
+`DataBridge.subscribe` re-runs a live query on each change notification. When the result arrived
+after the caller had unsubscribed, the callback still ran with it.
+
+Fixed by gating the re-query's callback on the subscription still being open. Pinned by
+`datastore/src/data-access/subscriptionDispose.test.ts` and the
+`recomputing -DISPOSE-> abandoned -RESOLVE-> disposed` path of the live query chart.
+
+## #78 — a first result that lands after unsubscribe still calls back — **OPEN**
+
+A subscribed terminal (`toArray`, `first`, `count` and the rest) runs its first query outside
+the subscription, so unsubscribing does not stop that result. The framework bindings are not
+affected: `subscribeLiveQuery` in `core/src/results/liveQuery.ts` drops results once its
+`active` flag is off. The Vue run of the chart passes every path.
+
+Pinned by `it.failing` in `datastore/src/data-access/subscriptionDispose.test.ts` and the
+`loading -DISPOSE-> abandoned -RESOLVE-> disposed` paths of the live query chart.
+
+Left open because the fix touches every subscribed terminal in `SelectionQueryable`. Each one
+hands the same callback to its first query and to `subscribeQuery`, and the gate has to cover
+both.
 
 ## Orientation for a new session
 

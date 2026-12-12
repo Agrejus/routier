@@ -163,6 +163,10 @@
         "link": "/concepts/performance"
       },
       {
+        "text": "Lifecycle Charts",
+        "link": "/concepts/lifecycle-charts"
+      },
+      {
         "text": "Schema",
         "link": "/concepts/schema/",
         "items": [
