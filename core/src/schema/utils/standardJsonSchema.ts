@@ -483,6 +483,11 @@ export function compiledSchemaToJsonSchema<T extends {}>(
     // Iterate through all properties
     for (let i = 0; i < compiledSchema.properties.length; i++) {
         const property = compiledSchema.properties[i];
+
+        if (property.parent != null) {
+            continue;
+        }
+
         // Skip computed and function properties for input schema
         // For output schema, we include computed properties
         if (!useOutputType && (property.type === SchemaTypes.Computed || property.type === SchemaTypes.Function)) {

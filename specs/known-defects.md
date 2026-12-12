@@ -1,6 +1,6 @@
 # Known defects
 
-Status: 75 of 75 fixed.
+Status: 76 of 76 fixed.
 Date: 2026-12-11
 
 Defects 1–10 came from the functional test program. #11–#13 came from the stress program
@@ -1808,6 +1808,26 @@ Trade-off: a real envelope whose key has been removed from the keyring is now en
 time instead of passed through. It still reads back as the same string.
 
 Pinned by "encrypts a plain string that only looks like an envelope" in `transform.test.ts`.
+
+## #76 — the JSON Schema listed nested properties at the root and required them there — **FIXED** (2026-12-11)
+
+`compiledSchemaToJsonSchema` walked `compiledSchema.properties`, which is flat: it holds every
+nested child beside its root. So `address: s.object({ street })` produced a root `street`
+property as well as `address.street`, and put `street` in the root `required` list. Every real
+entity with a nested object failed validation against the schema, because it has no root
+`street`. Two objects with a child of the same name made `required` hold a duplicate, which is
+not a valid JSON Schema at all — Ajv refuses to compile it. A nested child named like a root
+property (`customer.id` beside `id`) overwrote the root property's entry.
+
+Found by the property in `core/src/schema/utils/standardJsonSchema.properties.test.ts`, which
+validates generated entities with Ajv (draft 2020-12 and draft-07). The existing tests only looked
+at the nested property itself, never at the root.
+
+Fixed in `core/src/schema/utils/standardJsonSchema.ts`: the root loop skips any property with a
+parent. The object converter already renders children inside their parent.
+
+Pinned by "keeps nested properties out of the root properties and required list" in
+`standardJsonSchema.test.ts`.
 
 ## Orientation for a new session
 
