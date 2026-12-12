@@ -49,7 +49,7 @@ function messageFor(source: string): string {
 
 describe('rejections name the offending character', () => {
     const cases: [name: string, character: string, source: string][] = [
-        ['assignment', '=', '(r) => r.price = 10'],
+        ['assignment', '=', '(r) => (r.price === 10) = 10'],
         ['semicolon', ';', '(r) => r.price === 10;'],
         ['comma', ',', '(r) => r.price === 10, r.name === "x"'],
         ['open brace', '{', '(r) => r.price === 10 {'],

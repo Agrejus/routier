@@ -1,6 +1,6 @@
 # Known defects
 
-Status: 76 of 76 fixed.
+Status: 78 of 78 fixed.
 Date: 2026-12-11
 
 Defects 1–10 came from the functional test program. #11–#13 came from the stress program
@@ -1828,6 +1828,55 @@ parent. The object converter already renders children inside their parent.
 
 Pinned by "keeps nested properties out of the root properties and required list" in
 `standardJsonSchema.test.ts`.
+
+## #77 — a loose comparison coerced the literal the wrong way for string and boolean columns — **FIXED** (2026-12-11)
+
+For `==`, `!=` and the relational operators the parser converted the literal to the column's
+type. JavaScript does that for a number column, but against a string or boolean column it
+converts both sides to numbers instead. So the tree answered a different question:
+
+| filter | JavaScript | tree before the fix |
+| --- | --- | --- |
+| `x.name == 5`, name `"05"` | true | `name == "5"`, false |
+| `x.name > 5`, name `"10"` | true | `name > "5"`, false |
+| `x.isActive == 'true'` | false | `isActive == true`, true |
+| `x.isActive == 2` | false | `isActive == true`, true |
+
+Every backend runs the tree, so each one returned the wrong rows with no error.
+`specs/filter-expressions.md` said loose coercion matched JavaScript for numbers and strings; the
+string half was wrong.
+
+Found by the mixed-type property in `core/src/expressions/parser.properties.test.ts`, which
+evaluates each parsed tree against the closure it came from.
+
+Fixed in `resolvePairedValue` (`core/src/expressions/parser.ts`): when the converter would change
+the literal's type and the column is not a number, the comparison is refused, so it runs in memory
+and returns what JavaScript returns. A bound param is checked the same way when it is bound.
+Properties with a value serializer are unchanged.
+
+**Behaviour change.** `x.isActive == 'true'` used to match active rows and now matches none, as in
+JavaScript. Two tests asserted the old answer and were rewritten: "should refuse a boolean
+property compared loosely with a string" in `parser.test.ts`, and "refuses a number param against
+a String-typed property under a loose comparison" in `parserSurvivors.test.ts`.
+
+Pinned by `core/src/expressions/looseCoercion.test.ts`.
+
+## #78 — a string or number property standing alone compiled to a strict equality — **FIXED** (2026-12-11)
+
+`x => x.name` compiled to `name === "true"` and `x => x.age` to `age === 1`. JavaScript reads both
+as truthiness: a non-empty name, a non-zero age. The string form matched almost nothing.
+`specs/filter-expressions.md` listed it as "Verified; unfixed".
+
+Found by the token-soup property in `core/src/expressions/parser.properties.test.ts` (shrunk to
+`r.nick`).
+
+Fixed in `buildStandalone` (`core/src/expressions/parser.ts`): only a boolean property compiles to
+`=== true`. Any other property standing alone is refused and runs in memory. `.length` keeps its
+`> 0` form. `punctuation.test.ts` used `r.price = 10` to check that `=` is named in a rejection; the
+new refusal fired first, so the case now reads `(r.price === 10) = 10`.
+
+Pinned by the "a property standing alone as a condition" block in
+`core/src/expressions/looseCoercion.test.ts`.
 
 ## Orientation for a new session
 

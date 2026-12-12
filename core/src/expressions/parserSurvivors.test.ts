@@ -206,9 +206,12 @@ describe('converters on bound params', () => {
         expect((cmp.right as ValueExpression).value).toBe(tags);
     });
 
-    it('a String-typed param is coerced to string under a loose comparison', () => {
-        expect((parsed(fromSource('r.name == p.v', '[r, p]'), { v: 123 }).right as ValueExpression).value).toBe('123');
+    it('a String-typed param keeps null under a loose comparison', () => {
         expect((parsed(fromSource('r.name == p.v', '[r, p]'), { v: null }).right as ValueExpression).value).toBeNull();
+    });
+
+    it('refuses a number param against a String-typed property under a loose comparison', () => {
+        expect(failureMessage(fromSource('r.name == p.v', '[r, p]'), { v: 123 })).toMatch(/JavaScript coerces the other way/);
     });
 
     it('leaves a strict comparison uncoerced, because 5 === "5" is false in JavaScript', () => {
