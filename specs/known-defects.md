@@ -1,6 +1,6 @@
 # Known defects
 
-Status: 74 of 74 fixed.
+Status: 75 of 75 fixed.
 Date: 2026-12-11
 
 Defects 1–10 came from the functional test program. #11–#13 came from the stress program
@@ -1791,6 +1791,23 @@ older run's flag.
 Found by the same property file as #73. Fixed by making the flag a local of each `filter()` call,
 in both classes. Pinned by "finishes a pending run when another run on the same instance fails"
 and its `WorkPipeline` twin.
+
+## #75 — a plain string starting with `renc1.` was stored unencrypted and could not be read back — **FIXED** (2026-12-11)
+
+`encryption().to` skipped any value that `isEnvelope` accepted, and `isEnvelope` only checks the
+prefix. So a plaintext such as `renc1.anything` was written to storage unencrypted, and `from`
+then threw "Malformed encrypted value" or "Could not decrypt". That row could no longer be read,
+and anyone who controls such a field can cause it.
+
+Found by the roundtrip property in `plugins/encryption/src/tests/transform.properties.test.ts`
+(shrunk to `"renc1."`). Fixed in `plugins/encryption/src/transform.ts`: a value passes through
+only if it is an envelope that decrypts with the keyring. Anything else is encrypted, so
+`from(to(x))` equals `x` for every string.
+
+Trade-off: a real envelope whose key has been removed from the keyring is now encrypted a second
+time instead of passed through. It still reads back as the same string.
+
+Pinned by "encrypts a plain string that only looks like an envelope" in `transform.test.ts`.
 
 ## Orientation for a new session
 

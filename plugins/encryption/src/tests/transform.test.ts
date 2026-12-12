@@ -84,6 +84,14 @@ describe('encryption as a transform', () => {
         expect(await cipher.to(once, {})).toBe(once);
     });
 
+    it('encrypts a plain string that only looks like an envelope', async () => {
+        const cipher = encryption(await keyring());
+        const stored = await cipher.to('renc1.not.an.envelope', {});
+
+        expect(stored).not.toBe('renc1.not.an.envelope');
+        expect(await cipher.from?.(stored)).toBe('renc1.not.an.envelope');
+    });
+
     it('passes through a value written before encryption was switched on', async () => {
         // What makes a partial migration readable in both directions.
         const cipher = encryption(await keyring());
