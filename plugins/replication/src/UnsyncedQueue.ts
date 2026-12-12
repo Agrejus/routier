@@ -406,6 +406,15 @@ export class UnsyncedQueue {
         });
     }
 
+    async hasNewerChange(rows: UnsyncedQueueRow[]): Promise<boolean> {
+        const sentSeqByEntity = newestSeqByEntity(rows);
+
+        return (await this.allRows()).some((row) => {
+            const sentSeq = sentSeqByEntity.get(entityKeyOf(row));
+            return sentSeq != null && (row.seq ?? Number.NEGATIVE_INFINITY) > sentSeq;
+        });
+    }
+
     getDeadIdKeys(collectionName: string): Promise<Set<string>> {
         return this.allRows().then((rows) => new Set(rows.filter((row) => row.collectionName === collectionName && isDead(row)).map((row) => row.recordIds)));
     }

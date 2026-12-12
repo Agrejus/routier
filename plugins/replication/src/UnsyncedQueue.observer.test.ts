@@ -108,6 +108,19 @@ describe('UnsyncedQueue settling a flush', () => {
         expect(await readQueueRows(queueStore)).toEqual([]);
     });
 
+    it.each<[string, () => Promise<void>, boolean]>([
+        ['nothing changed', async () => undefined, false],
+        ['the same row was edited again', async () => queue.add(testSchema, { id: 'a', name: 'Again' }, 'update'), true],
+        ['the row was removed afterwards', async () => queue.add(testSchema, { id: 'a', name: 'Sent' }, 'remove'), true],
+        ['another row was edited', async () => queue.add(testSchema, { id: 'b', name: 'Other' }, 'update'), false],
+    ])('says whether a change is newer than the sent one when %s', async (_label, afterwards, expected) => {
+        await queue.add(testSchema, { id: 'a', name: 'Sent' }, 'update');
+        const sent = (await queue.getUnsyncedEntitiesForFlush(COLLECTION)).rows;
+        await afterwards();
+
+        expect(await queue.hasNewerChange(sent)).toBe(expected);
+    });
+
     it('retires nothing else when the confirmed rows carry no seq', async () => {
         await deadRemove('a');
         await writeQueueRows(queueStore, [{ id: 'unsequenced', collectionName: COLLECTION, recordIds: '["a"]', changeKind: 'update', entityJson: '{"id":"a"}', status: 'pending' }]);
