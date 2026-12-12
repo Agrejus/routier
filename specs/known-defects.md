@@ -1,6 +1,6 @@
 # Known defects
 
-Status: 90 of 94 fixed. Open: #74, #77, #79, #81.
+Status: 96 of 102 fixed. Open: #74, #77, #79, #81, #100, #102.
 Date: 2026-12-11
 
 Defects 1–10 came from the functional test program. #11–#13 came from the stress program
@@ -2215,6 +2215,162 @@ The `fc.commands` model of `ConcurrencyDbPlugin` found #81 independently: removi
 row, or an unchecked write, puts the version back to 1, so a stale checked save is accepted. Both
 paths are also pinned by `it.failing` tests in `core/src/plugins/ConcurrencyDbPlugin.model.test.ts`.
 
+## #95 — retrying dead letters replayed a change that a newer one had already replaced — **FIXED** (2026-12-11)
+
+Found by the TLA+ model of the unsynced queue (`tooling/formal/tla/UnsyncedQueue`, T1).
+
+The steps: remove row X; the server refuses it, so the queue dead-letters the remove. Add X
+again; that add is sent and confirmed. Later the app calls `retryDeadLetters()`. The old remove
+comes back to life, goes out, and the server deletes X. The newer add, which the caller was told
+had synced, is gone.
+
+**Cause:** a confirmed flush settles through `UnsyncedQueue.removeRows`, which removed only the
+rows the flush had sent. A dead row is never sent, so it outlived every newer change to its row.
+`removeMany` already retired older rows by `seq`, but nothing in the plugin calls it.
+
+**Fix:** `removeRows` now also retires every row for the same entity whose `seq` is at or below
+the newest confirmed `seq`, the same rule `removeMany` uses. A row enqueued after the flush read
+the queue has a higher `seq` and stays.
+
+Pinned by `HttpSwrDbPlugin.deadLetters.test.ts`, `UnsyncedQueue.observer.test.ts`, and a
+trace-checking scenario in `tooling/formal/src/trace/unsyncedQueue.trace.test.ts`.
+
+---
+
+## #96 — a retried dead letter stayed hidden behind the server's row — **FIXED** (2026-12-11)
+
+Found by the same model.
+
+Once a change is dead-lettered it stops shielding its row, so the next revalidate puts the
+server's copy back in the local store. That is correct. But `retryDeadLetters()` then made the
+change pending again without putting it back in the local store. Until the retry reached the
+server, the app showed the server's row while a different local change waited to be sent. Offline,
+that could last a long time.
+
+**Fix:** `retryDeadLetters()` writes the revived changes back into the local store before it
+flushes: the newest queued value for an update or add, and a removal for a remove. It holds the
+collection's store lock, so a revalidate cannot interleave. A collection with no known schema is
+skipped, and a store that refuses the write only logs a warning; the retry still goes out.
+
+Pinned by `HttpSwrDbPlugin.deadLetters.test.ts`.
+
+---
+
+## #97 — a revalidate could undo a save that was still being queued — **FIXED** (2026-12-11)
+
+Found by the TLA+ model of stale-while-revalidate sync (`tooling/formal/tla/SwrSync`, T2).
+
+A save wrote the local store under the collection's store lock, released the lock, and only then
+recorded the change in the unsynced queue. A revalidate that took the lock in that gap read the
+queue, found nothing to protect, and put the server's row back. An edit was reverted, a removed
+row came back, and an added row vanished, all before the caller got its ack. The queued change
+still went out later, so the next revalidate repaired it, but offline the local store showed the
+wrong row for as long as the device stayed offline.
+
+**Fix:** `bulkPersistAsync` now writes the local store and records the change in the queue inside
+the same store lock (`persistAndQueue`). A revalidate either runs before the save or sees the
+queued change.
+
+Pinned by `HttpSwrDbPlugin.races.test.ts`, which holds the queue write and lets the revalidate run.
+
+---
+
+## #98 — the echo of a flush overwrote an edit made while it was in flight — **FIXED** (2026-12-11)
+
+Found by the same model.
+
+With `translatePersistResponse`, a confirmed flush writes the rows the server returns into the
+local store. It did that for every returned row, including one the user had edited again while
+the request was out. The newer edit was still queued, but the local store showed the older row
+until the next flush.
+
+**Fix:** `reconcilePersistResponse` skips any returned row that still has a pending change in the
+queue. It reads the queue under the store lock, so a save cannot slip in between.
+
+Pinned by `HttpSwrDbPlugin.races.test.ts`.
+
+---
+
+## #99 — settling a conflict discarded an edit made while it was in flight — **FIXED** (2026-12-11)
+
+Found by the same model.
+
+A flush sent change A and the server answered 409. While the resolver ran, the user saved change
+B to the same row. The settler then applied the resolution for A: with `serverWins` it wrote the
+server's row over B in the local store; with `clientWins` or a merge it also requeued A, which
+replaced B's queue row. B was lost on both sides, and the caller had been told it saved.
+
+**Fix:** the settler now runs the resolution under the collection's store lock and first asks the
+queue whether a newer change for the row exists (`UnsyncedQueue.hasNewerChange`). If one does, it
+leaves the rows queued and records a failed attempt. The newer change goes out on the next flush
+and is settled against the server's row then.
+
+Pinned by `HttpSwrDbPlugin.races.test.ts` for `serverWins` and `clientWins`.
+
+---
+
+## #100 — a timed-out write that lands late can undo a newer one — **OPEN** (2026-12-11)
+
+Found by the TLA+ model of the unsynced queue (`MC_stale.cfg`) and reproduced against the real
+queue by trace checking and against `tooling/sync-server` by fault injection.
+
+A flush times out on the client, but the request is still on its way. The client sends the newer
+change for the same row, the server applies it, and then the old request arrives. Its opId has
+never been seen, so the server applies it too. An edit is reverted, or a removed row comes back,
+and the next revalidate copies the server's state into the local store. Every caller was told
+their writes succeeded.
+
+**Why open:** opId dedupe cannot catch this. The server never saw the old opId, and the client
+cannot recall a request. A fix needs the wire protocol to order writes per row, for example by
+sending the enqueue `seq` or the opIds a change supersedes in `meta`, so the server drops an older
+write that arrives after a newer one. That is a protocol change for the owner to decide.
+
+Pinned by `tooling/formal/tla/UnsyncedQueue/UnsyncedQueue.test.ts` (`MC_stale.cfg` must be
+violated), a trace scenario in `tooling/formal/src/trace/unsyncedQueue.trace.test.ts`, and an
+`it.failing` case in `plugins/replication/src/faults.test.ts`.
+
+---
+
+## #101 — a tab ignored changes from any tab opened after it — **FIXED** (2026-12-11)
+
+Found by the TLA+ model of cross-tab sync (`tooling/formal/tla/Broadcast`, T6).
+
+`SchemaSubscription` drops a message whose timestamp is earlier than the moment the subscription
+was created. Both stamps came from `performance.now()`, which counts from each tab's own time
+origin, so stamps from two tabs could not be compared. A message from a tab opened N ms after the
+receiving tab looked N ms older than it was. So a long-lived tab ignored every change from a newly
+opened tab, for as long as the gap between their opening times. Workers have the same problem.
+
+**Fix:** `broadcast.ts` stamps both with `performance.timeOrigin + performance.now()`, which every
+context measures against the same epoch, and falls back to `Date.now()`.
+
+Pinned by `core/src/schema/communication/broadcast.tabs.test.ts`, which loads one module copy per
+tab under different time origins, and by `MC_tabclock.cfg`.
+
+---
+
+## #102 — a mirror can end on an older value than the source — **OPEN** (2026-12-11)
+
+Found by the TLA+ model of the sync engine (`tooling/formal/tla/SyncEngine`, T5).
+
+`PluginSyncEngine` starts each mirror write as soon as the source answers. Nothing orders two
+writes to the same mirror. Two overlapping saves of one row can finish on the mirror in the
+opposite order from the source. The source then holds the newer value and the mirror the older
+one, and every caller was told both saves succeeded. A mirror call that times out and applies late
+has the same effect. `OptimisticUpdatesDbPlugin` uses the engine with the durable source as its
+mirror, so after a reload the older value is what comes back.
+
+**Why open:** chaining each mirror's writes so they apply in the order the source answered is
+enough; `MC_ordered.cfg` shows convergence holds under that rule. But it serializes every mirror
+write. For an HTTP mirror, a save could not start until the previous save's request finished, so
+the write batcher could no longer merge saves made in quick succession into one request. That is a
+throughput change for the owner to weigh. Ordering inside the mirror plugin itself is the
+alternative.
+
+Pinned by an `it.failing` property in `PluginSyncEngine.scheduler.test.ts` and by
+`MC_unordered.cfg`.
+
+---
 
 ## Orientation for a new session
 
