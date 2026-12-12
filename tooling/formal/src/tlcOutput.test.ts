@@ -27,6 +27,11 @@ describe("parseTlcOutput", () => {
         expect(parseTlcOutput("Model checking completed. No error has been found.\n1,093,528 distinct states found")).toEqual({ kind: "passed", distinctStates: 1093528 });
     });
 
+    it("reads the final state count, not a progress line", () => {
+        const output = ["Progress(3) at 2026-12-11: 90 states generated, 55 distinct states found", "Model checking completed. No error has been found.", "300 states generated, 214,126 distinct states found, 0 states left on queue."].join("\n");
+        expect(parseTlcOutput(output)).toEqual({ kind: "passed", distinctStates: 214126 });
+    });
+
     it("reports zero states when the count line is missing", () => {
         expect(parseTlcOutput("Model checking completed. No error has been found.")).toEqual({ kind: "passed", distinctStates: 0 });
     });
