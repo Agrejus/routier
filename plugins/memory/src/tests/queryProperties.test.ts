@@ -4,6 +4,7 @@ import { uuidv4 } from '@routier/core';
 import { s } from '@routier/core/schema';
 import { DataStore } from '@routier/datastore';
 import { MemoryPlugin } from '../MemoryPlugin';
+import { FilterComparator, compileFilter, filterSource } from '@routier/test-utils/arbitraries/filter';
 
 /**
  * Property-based differential testing for query translation.
@@ -32,41 +33,17 @@ class PropertyDataStore extends DataStore {
 
 type Row = { name: string; category: string; price: number; quantity: number };
 
-const NUMERIC_FIELDS = ['price', 'quantity'] as const;
-const STRING_FIELDS = ['name', 'category'] as const;
-const NUMERIC_COMPARATORS = ['>', '>=', '<', '<=', '===', '!=='] as const;
-const STRING_COMPARATORS = ['===', '!=='] as const;
+const NUMERIC_COMPARATORS: FilterComparator[] = ['>', '>=', '<', '<=', '===', '!=='];
+const STRING_COMPARATORS: FilterComparator[] = ['===', '!=='];
+const numericValues = fc.integer({ min: -5, max: 45 });
+const stringValues = fc.constantFrom('fruit', 'dry', 'melon', 'apple', 'Fig', 'missing');
 
-/** A leaf comparison, as source text. */
-const leafArbitrary = fc.oneof(
-    fc.record({
-        field: fc.constantFrom(...NUMERIC_FIELDS),
-        comparator: fc.constantFrom(...NUMERIC_COMPARATORS),
-        // Values drawn from and around the seeded range so predicates are rarely vacuous.
-        value: fc.integer({ min: -5, max: 45 }),
-    }).map(({ field, comparator, value }) => `r.${field} ${comparator} ${value}`),
-    fc.record({
-        field: fc.constantFrom(...STRING_FIELDS),
-        comparator: fc.constantFrom(...STRING_COMPARATORS),
-        value: fc.constantFrom('fruit', 'dry', 'melon', 'apple', 'Fig', 'missing'),
-    }).map(({ field, comparator, value }) => `r.${field} ${comparator} ${JSON.stringify(value)}`),
-);
-
-/** Combines leaves with && and || to a bounded depth. */
-const predicateSourceArbitrary: fc.Arbitrary<string> = fc.letrec<{ node: string }>(tie => ({
-    node: fc.oneof(
-        { maxDepth: 2, depthSize: 'small' },
-        leafArbitrary,
-        fc.tuple(tie('node'), fc.constantFrom('&&', '||'), tie('node'))
-            .map(([left, operator, right]) => `(${left}) ${operator} (${right})`),
-    ),
-})).node;
-
-/** Turns predicate source into a real arrow function with that source text. */
-function toPredicate(source: string): (r: any) => boolean {
-    // eslint-disable-next-line no-new-func
-    return new Function(`return (r) => ${source};`)() as (r: any) => boolean;
-}
+const predicateSourceArbitrary = filterSource([
+    { path: 'price', comparators: NUMERIC_COMPARATORS, values: numericValues },
+    { path: 'quantity', comparators: NUMERIC_COMPARATORS, values: numericValues },
+    { path: 'name', comparators: STRING_COMPARATORS, values: stringValues },
+    { path: 'category', comparators: STRING_COMPARATORS, values: stringValues },
+]);
 
 const rowArbitrary: fc.Arbitrary<Row> = fc.record({
     name: fc.constantFrom('apple', 'Banana', 'cherry', 'Date', 'elderberry', 'Fig', 'grape', 'Honeydew'),
@@ -104,7 +81,7 @@ describe('query properties (fast-check)', () => {
     it('filters identically to Array.prototype.filter for generated predicates', async () => {
         await fc.assert(
             fc.asyncProperty(predicateSourceArbitrary, async source => {
-                const predicate = toPredicate(source);
+                const predicate = compileFilter<Row>(source);
 
                 const actual = project(await (dataStore.rows as any).where(predicate).toArrayAsync());
                 const expected = seededRows.filter(predicate);
@@ -118,7 +95,7 @@ describe('query properties (fast-check)', () => {
     it('counts identically to the reference for generated predicates', async () => {
         await fc.assert(
             fc.asyncProperty(predicateSourceArbitrary, async source => {
-                const predicate = toPredicate(source);
+                const predicate = compileFilter<Row>(source);
 
                 const actual = await (dataStore.rows as any).where(predicate).countAsync();
 
@@ -131,7 +108,7 @@ describe('query properties (fast-check)', () => {
     it('agrees with the reference on whether any row matches', async () => {
         await fc.assert(
             fc.asyncProperty(predicateSourceArbitrary, async source => {
-                const predicate = toPredicate(source);
+                const predicate = compileFilter<Row>(source);
 
                 const actual = await (dataStore.rows as any).someAsync(predicate);
 
@@ -146,7 +123,7 @@ describe('query properties (fast-check)', () => {
 
         await fc.assert(
             fc.asyncProperty(predicateSourceArbitrary, async source => {
-                const actual = project(await (dataStore.rows as any).where(toPredicate(source)).toArrayAsync());
+                const actual = project(await (dataStore.rows as any).where(compileFilter<Row>(source)).toArrayAsync());
 
                 // Independent of the reference: a filter must never invent a row. This still
                 // holds if the reference implementation and the query are wrong in the same
@@ -162,8 +139,8 @@ describe('query properties (fast-check)', () => {
     it('returns complementary result sets for a predicate and its negation', async () => {
         await fc.assert(
             fc.asyncProperty(predicateSourceArbitrary, async source => {
-                const matching = project(await (dataStore.rows as any).where(toPredicate(source)).toArrayAsync());
-                const negated = project(await (dataStore.rows as any).where(toPredicate(`!(${source})`)).toArrayAsync());
+                const matching = project(await (dataStore.rows as any).where(compileFilter<Row>(source)).toArrayAsync());
+                const negated = project(await (dataStore.rows as any).where(compileFilter<Row>(`!(${source})`)).toArrayAsync());
 
                 // A metamorphic property: whatever the predicate means, it and its negation
                 // must partition the rows. This catches a filter that silently drops rows,
