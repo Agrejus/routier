@@ -1,6 +1,6 @@
 # Known defects
 
-Status: 78 of 78 fixed.
+Status: 80 of 80 fixed.
 Date: 2026-12-11
 
 Defects 1–10 came from the functional test program. #11–#13 came from the stress program
@@ -1877,6 +1877,43 @@ new refusal fired first, so the case now reads `(r.price === 10) = 10`.
 
 Pinned by the "a property standing alone as a condition" block in
 `core/src/expressions/looseCoercion.test.ts`.
+
+## #79 — a JSON column holding text with a top-level comma shifted every later row — **FIXED** (2026-12-11)
+
+The transfer codec joins a `json` column's texts into one document per chunk and parses it
+once (`core/src/transfer`). The texts are not checked one by one, by design. `JsonFiller`
+promised that "text that is not JSON poisons the chunk's document and the decoder reports
+it". That was false for a text holding a top-level comma: `'1,2'` followed by `'{"a":1}'`
+joined to `[1,2,{"a":1}]`, which parses. Row 0 decoded `1`, row 1 decoded `2`, and the real
+second value was dropped. The rows were silently wrong and nothing was reported.
+
+Found by the fast-check property "reports a json column holding one text that is not JSON"
+(counterexample `["1,2"]`).
+
+Fixed in `decodeChunk`: a parsed document must be an array with exactly one value per row,
+or the decoder throws `TransferJsonError` for that column, so the caller retries without a
+plan as it does for any text that is not JSON. Not covered: two or more texts in one chunk
+can still combine into a document of the right length (for example `'[1'`, `'2]'`, `'3,4'`).
+Closing that needs a parse per row, which the codec exists to avoid.
+
+Hardened in the same change, found while writing the decoder fuzz target: a damaged chunk
+(a row count that is not a whole number from 0 to `CHUNK_ROWS`, or a column whose data or null
+bitmap length does not match it) now throws "The transferred chunk is damaged: ...". Before,
+it threw a `RangeError`, returned rows holding `undefined`, or looped up to 2^32 times.
+
+Pinned in `core/src/transfer/codec.properties.test.ts` ("transfer codec regressions").
+
+## #80 — an epoch number outside the Date range decoded to Invalid Date — **FIXED** (2026-12-11)
+
+`toEpoch` in `core/src/transfer/fillers.ts` accepted any finite number for a `date-f64`
+column. A number beyond ±8.64e15 ms (for example 1e300 from an external writer) was written
+to the `Float64Array` and decoded as `Invalid Date`, so the raw value was lost. The filler's
+own contract says a date that cannot be represented sends the column to `clone` so the raw
+value survives, as it already did for an invalid `Date` and for text that does not parse.
+
+Found by the fast-check clone-fallback model property. Fixed by accepting a number only when
+`Math.abs(value) <= 8.64e15`. Pinned by regression cases for 1e300, -1e300 and 8.64e15 + 1,
+plus one showing ±8.64e15 itself stays `date-f64`.
 
 ## Orientation for a new session
 
