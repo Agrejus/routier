@@ -256,5 +256,10 @@ module.exports = {
             displayName: 'sync-server',
             testMatch: ['<rootDir>/tooling/sync-server/**/*.test.ts'],
         },
+        {
+            ...base,
+            displayName: 'formal',
+            testMatch: ['<rootDir>/tooling/formal/**/*.test.ts'],
+        },
     ],
 };

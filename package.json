@@ -13,7 +13,8 @@
         "tooling/sync-server",
         "tooling/e2e",
         "tooling/stress",
-        "tooling/benchmark"
+        "tooling/benchmark",
+        "tooling/formal"
     ],
     "scripts": {
         "build": "npm run build -w @routier/core -w @routier/memory-plugin -w @routier/sql-plugin-core -w @routier/postgres-plugin-core && npm run build --workspaces --if-present",
@@ -57,6 +58,10 @@
         "test:e2e:containers": "E2E_CONTAINERS=1 node --experimental-vm-modules node_modules/jest/bin/jest.js --selectProjects e2e",
         "test:e2e:k8s": "bash tooling/scripts/e2e-k8s.sh",
         "test:stress": "STRESS=1 jest --selectProjects stress",
+        "test:formal": "jest --selectProjects formal",
+        "test:properties:nightly": "FC_NUM_RUNS=10000 jest",
+        "formal:tlc": "tsx tooling/formal/src/cli.ts --size small",
+        "formal:tlc:large": "tsx tooling/formal/src/cli.ts --size large",
         "test:stress:containers": "STRESS=1 E2E_CONTAINERS=1 jest --selectProjects stress",
         "test:stress:k8s": "bash tooling/scripts/e2e-k8s.sh --stress",
         "benchmark:update": "tsx --tsconfig tooling/benchmark/tsconfig.json tooling/benchmark/src/run.ts --update-baseline",
@@ -81,6 +86,7 @@
         "@babel/preset-env": "^7.28.3",
         "@electric-sql/pglite": "^0.5.7",
         "@electric-sql/pglite-pgvector": "^0.0.8",
+        "@jazzer.js/core": "4.0.0",
         "@libsql/client": "^0.17.4",
         "@stryker-mutator/core": "^9.6.1",
         "@stryker-mutator/jest-runner": "^9.6.1",
@@ -113,7 +119,8 @@
         "tsx": "^4.23.1",
         "typedoc": "^0.28.14",
         "typedoc-plugin-markdown": "^4.9.0",
-        "typescript": "^5.9.2"
+        "typescript": "^5.9.2",
+        "xstate": "5.33.4"
     },
     "optionalDependencies": {
         "@rollup/rollup-darwin-arm64": "4.55.1",

@@ -1,0 +1,13 @@
+{
+    "name": "@routier/formal",
+    "version": "0.0.0",
+    "private": true,
+    "description": "TLA+ models, statecharts and the runners that check them against routier",
+    "scripts": {
+        "test": "jest -c ../../jest.config.js --selectProjects formal",
+        "tlc": "tsx src/cli.ts",
+        "lint": "oxlint . --ignore-pattern \"**/*.test.*\""
+    },
+    "author": "James DeMeuse",
+    "license": "MIT"
+}
