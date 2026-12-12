@@ -239,7 +239,7 @@ export class CacheDbPlugin implements IDbPlugin {
             this.generations.set(schemaId, Symbol());
             const prefix = `${String(schemaId)}\u0000`;
 
-            for (const key of [...this.entries.keys()]) {
+            for (const key of this.entries.keys()) {
                 if (key.startsWith(prefix)) {
                     this.entries.delete(key);
                 }

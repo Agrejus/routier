@@ -26,7 +26,7 @@ export class SharedMemoryPlugin extends EphemeralDataPlugin {
         return created;
     }
 
-    storedRows<TEntity extends {}>(schema: CompiledSchema<TEntity>): readonly Record<string, unknown>[] {
+    storedRows<TEntity extends {}>(schema: CompiledSchema<TEntity>): readonly object[] {
         return this.resolveCollection(schema).records;
     }
 

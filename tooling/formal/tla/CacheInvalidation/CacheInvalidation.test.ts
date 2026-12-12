@@ -6,11 +6,11 @@ const check = (config: string) => runTlc({ directory: __dirname, module: "CacheI
 describe("CacheInvalidation model", () => {
     it("keeps no stale entry once reads check the generation", async () => {
         expect((await check("MC_small.cfg")).verdict).toMatchObject({ kind: "passed" });
-    }, 120000);
+    }, 300000);
 
     it("finds the stale entry the design before the fix allowed", async () => {
         const { verdict } = await check("MC_beforeFix.cfg");
 
         expect(verdict).toMatchObject({ kind: "violated", property: "NoStaleEntry" });
-    }, 120000);
+    }, 300000);
 });

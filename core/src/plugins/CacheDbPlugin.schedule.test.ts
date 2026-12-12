@@ -27,10 +27,18 @@ const schemas = new SchemaCollection();
 schemas.set(products.id, products);
 schemas.set(orders.id, orders);
 
-const readNames = (plugin: IDbPlugin, id: string): Promise<string[]> =>
+const optionsTaking = (take: number | null): QueryOptionsCollection<ProductRow[]> => {
+    const options = new QueryOptionsCollection<ProductRow[]>();
+    if (take !== null) {
+        options.add("take", take);
+    }
+    return options;
+};
+
+const readNames = (plugin: IDbPlugin, id: string, take: number | null = null): Promise<string[]> =>
     new Promise((resolve, reject) => plugin.query({
         id,
-        operation: new Query(new QueryOptionsCollection<ProductRow[]>(), products),
+        operation: new Query(optionsTaking(take), products),
         schemas,
         source: "test",
         action: "query",
@@ -91,6 +99,18 @@ describe("CacheDbPlugin under scheduled interleavings", () => {
 
         expect(scheduler.count()).toBe(0);
         expect(await hit).toEqual(["v0"]);
+    });
+
+    it("drops every cached query of the schema a write touched", async () => {
+        const scheduler = fc.schedulerFor(Array.from({ length: 10 }, (_, index) => index + 1));
+        const { cache } = await startCache(scheduler);
+        await scheduler.waitFor(Promise.all([readNames(cache, "all"), readNames(cache, "first", 1)]));
+        await scheduler.waitFor(rename(cache, "write", "v1"));
+
+        const reads = [readNames(cache, "all again"), readNames(cache, "first again", 1)];
+
+        expect(scheduler.count()).toBe(2);
+        expect(await scheduler.waitFor(Promise.all(reads))).toEqual([["v1"], ["v1"]]);
     });
 
     it("does not cache a failed read", async () => {
