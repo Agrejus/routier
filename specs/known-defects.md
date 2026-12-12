@@ -1,6 +1,6 @@
 # Known defects
 
-Status: 96 of 102 fixed. Open: #74, #77, #79, #81, #100, #102.
+Status: 97 of 103 fixed. Open: #74, #77, #79, #81, #100, #102.
 Date: 2026-12-11
 
 Defects 1–10 came from the functional test program. #11–#13 came from the stress program
@@ -2371,6 +2371,17 @@ Pinned by an `it.failing` property in `PluginSyncEngine.scheduler.test.ts` and b
 `MC_unordered.cfg`.
 
 ---
+
+## #103 — a schema whose only property is an identity key could not be enriched — **FIXED** (2026-12-11)
+
+`s.define("x", { id: s.string().key().identity() }).compile().postprocess({ id: "a" }, "diff")`
+threw `ReferenceError: enriched is not defined`. The identity handler assigns to `enriched`, but
+only the other handlers declared it, so a schema with nothing else never got the declaration. Every
+read, and every cross-tab receive, on such a schema crashed.
+
+**Found by** the TLA+ trace work on cross-tab sync (T6). **Fix:** the identity handler now makes
+sure the `enriched` object exists when the identity sits at the root. Pinned by
+`core/src/codegen/identityOnlySchema.test.ts`.
 
 ## Orientation for a new session
 

@@ -15,6 +15,10 @@ export class EnrichmentPrimitiveIdentityHandler extends PropertyInfoHandler {
             const entitySelectorPath = property.getAssignmentPath({ parent: "entity" });
             const enrichedAssignmentPath = property.getAssignmentPath({ parent: "enriched" });
 
+            if (property.parent == null) {
+                this.ensureEnrichedObject(builder);
+            }
+
             slot.if(`${selectorPath} != null`).appendBody(`${enrichedAssignmentPath} = ${entitySelectorPath}`);
             return builder;
         }

@@ -193,15 +193,18 @@ export abstract class PropertyInfoHandler implements IHandler {
             return;
         }
 
-        const slotPath = new SlotPath("factory", "function", "enriched", "object", "enriched");
-        let enriched = root.getOrDefault<ObjectBuilder>(slotPath.get());
+        this.ensureEnrichedObject(root).property(`${property.name}: ${entitySelectorPath}`);
+    }
 
-        if (enriched == null) {
-            const enrichedSlot = root.get<SlotBlock>("factory.function.enriched");
-            enriched = enrichedSlot.variable("enriched", { name: "object" }).object({ name: "enriched" });
+    protected ensureEnrichedObject(root: CodeBuilder): ObjectBuilder {
+        const slotPath = new SlotPath("factory", "function", "enriched", "object", "enriched");
+        const existing = root.getOrDefault<ObjectBuilder>(slotPath.get());
+
+        if (existing != null) {
+            return existing;
         }
 
-        enriched.property(`${property.name}: ${entitySelectorPath}`);
+        return root.get<SlotBlock>("factory.function.enriched").variable("enriched", { name: "object" }).object({ name: "enriched" });
     }
 
     /**
