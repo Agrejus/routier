@@ -66,10 +66,16 @@ export class DataBridge<T extends {}> {
         done: (result: PluginEventResultType<ITranslatedValue<TShape>>, dispatched: DbPluginQueryEvent<T, TShape>) => void,
         lastDeliveredIds?: () => ReadonlySet<unknown> | null
     ) {
+        let subscribed = true;
+
         const dispatch = () => {
             const dispatched = DataBridge.forDispatch(event);
 
-            this.query(dispatched, result => done(result, dispatched));
+            this.query(dispatched, result => {
+                if (subscribed) {
+                    done(result, dispatched);
+                }
+            });
         };
 
         const subscription = event.operation.schema.createSubscription(this.signal, this.scope);
@@ -140,6 +146,9 @@ export class DataBridge<T extends {}> {
             }
         });
 
-        return () => subscription[Symbol.dispose]();
+        return () => {
+            subscribed = false;
+            subscription[Symbol.dispose]();
+        };
     }
 }

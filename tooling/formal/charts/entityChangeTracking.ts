@@ -1,0 +1,30 @@
+import { defineChart } from "../src/charts/chart";
+
+export const entityChangeTrackingChart = defineChart({
+    id: "entityChangeTracking",
+    title: "Entity change tracking",
+    code: "datastore/src/change-tracking/ChangeTracker.ts",
+    initial: "untracked",
+    states: ["untracked", "added", "savingAdd", "clean", "dirty", "saving", "editedWhileSaving", "removed", "savingRemoval", "deleted"],
+    transitions: [
+        ["untracked", "ADD", "added"],
+        ["added", "EDIT", "added"],
+        ["added", "SAVE", "savingAdd"],
+        ["savingAdd", "SAVED", "clean"],
+        ["savingAdd", "SAVE_FAILED", "added"],
+        ["clean", "EDIT", "dirty"],
+        ["clean", "REMOVE", "removed"],
+        ["dirty", "EDIT", "dirty"],
+        ["dirty", "SAVE", "saving"],
+        ["dirty", "REMOVE", "removed"],
+        ["saving", "SAVED", "clean"],
+        ["saving", "SAVE_FAILED", "dirty"],
+        ["saving", "EDIT", "editedWhileSaving"],
+        ["editedWhileSaving", "SAVED", "dirty"],
+        ["editedWhileSaving", "SAVE_FAILED", "dirty"],
+        ["removed", "SAVE", "savingRemoval"],
+        ["savingRemoval", "SAVED", "deleted"],
+        ["savingRemoval", "SAVE_FAILED", "removed"],
+        ["deleted", "EDIT", "deleted"],
+    ],
+});
