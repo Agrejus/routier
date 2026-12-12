@@ -1,0 +1,60 @@
+name: Nightly
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+env:
+  ROUTIER_LOG_LEVEL: silent
+
+jobs:
+  properties:
+    name: Property tests at 10,000 runs
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Cache TLA+ tools
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/routier-formal
+          key: routier-formal-${{ hashFiles('tooling/formal/src/tools.ts') }}
+
+      - name: Property and model tests
+        run: npm run test:properties:nightly
+
+  models:
+    name: TLA+ models, large configs
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Cache TLA+ tools
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/routier-formal
+          key: routier-formal-${{ hashFiles('tooling/formal/src/tools.ts') }}
+
+      - name: Check large models
+        run: npm run formal:tlc:large
