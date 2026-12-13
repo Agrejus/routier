@@ -48,6 +48,12 @@ describe('encryption as a transform', () => {
         expect(cipher.comparable).toBe('equality');
     });
 
+    it.each([{}, { searchable: true }])('declares the value sensitive with options %j', async (options) => {
+        const cipher = encryption(await keyring(), options);
+
+        expect(cipher.sensitive).toBe(true);
+    });
+
     it('round-trips a string', async () => {
         const cipher = encryption(await keyring());
         const stored = await cipher.to('123-45-6789', {});
