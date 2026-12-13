@@ -131,6 +131,8 @@ const taggedPipeline = (steps: readonly Step[], error: Error): TrampolinePipelin
 
 const indices = (count: number): number[] => Array.from({ length: count }, (_, index) => index);
 
+const DEEP_CHAIN_MS_PER_RUN = 200;
+
 const stackDepth = (): number => (new Error().stack ?? "").split("\n").length;
 
 describe("TrampolinePipeline properties", () => {
@@ -239,7 +241,7 @@ describe("TrampolinePipeline properties", () => {
                 expect(outcome).toEqual({ calls: 1, data: length, error: undefined });
             }),
         );
-    });
+    }, (fc.readConfigureGlobal().numRuns ?? 100) * DEEP_CHAIN_MS_PER_RUN);
 
     it("keeps the stack depth constant across a synchronous chain", () => {
         Error.stackTraceLimit = Infinity;

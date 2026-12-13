@@ -1,6 +1,6 @@
 # Known defects
 
-Status: 97 of 105 fixed. Open: #74, #77, #79, #81, #100, #102, #104, #105.
+Status: 98 of 106 fixed. Open: #74, #77, #79, #81, #100, #102, #104, #105.
 Date: 2026-12-12
 
 Defects 1–10 came from the functional test program. #11–#13 came from the stress program
@@ -2413,6 +2413,19 @@ passed with the value marked required.
 **Why open:** a plain copy of `literals` in `SchemaBase` would also reach `SchemaArray`, which
 passes its item schema as `entity`, so an array would take on its items' literals. The fix needs
 the wrapping modifiers to copy `literals` without the array path doing the same.
+
+## #106 — a processor that caught its own callback's error hung the caller — **FIXED** (2026-12-12)
+
+The synchronous half of #84. When a processor reported an error while the trampoline was running,
+`TrampolinePipeline` and `WorkPipeline` still threw it out of the callback and relied on the loop
+to catch it. A processor that wraps its callback in `try`/`catch` (common around driver calls)
+caught that throw instead, the step returned as if it were waiting, and `done` was never called.
+
+**Found by** mutation testing (`tooling/stryker/collections.mjs`): the `isRunning === false` check
+survived as `true`. **Fix:** the callback now reports `done` and returns in both cases, so a
+reported error never throws into the processor. Pinned by "reports an error once when the
+processor swallows what its callback throws" in `TrampolinePipeline.test.ts` and the unit version
+in `TrampolinePipeline.work.test.ts`.
 
 ## Orientation for a new session
 
