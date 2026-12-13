@@ -13,4 +13,5 @@ module.exports = {
         '<rootDir>/node_modules/@routier/memory-plugin',
     ],
     setupFiles: [...(base.setupFiles ?? []), '<rootDir>/tooling/stryker/replication.setup.js'],
+    setupFilesAfterEnv: ['<rootDir>/plugins/dexie/jest.setup.js'],
 };
