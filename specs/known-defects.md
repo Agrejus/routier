@@ -2383,6 +2383,23 @@ read, and every cross-tab receive, on such a schema crashed.
 sure the `enriched` object exists when the identity sits at the root. Pinned by
 `core/src/codegen/identityOnlySchema.test.ts`.
 
+---
+
+## #104 — a schema with an object marked as an identity does not compile — **OPEN** (2026-12-12)
+
+`s.define("x", { id: s.string().key(), owner: s.object({ name: s.string() }).identity() }).compile()`
+throws `Error finding code block for given path. Path: factory.function.enriched.object.enriched.[enriched.owner]`.
+`EnrichmentObjectIdentityHandler` stops the chain for an object identity without building the
+object, so the first child property has nowhere to go. `SchemaObject.identity()` is public, so any
+schema that uses it fails at compile.
+
+**Found by** mutation testing of `EnrichmentPrimitiveIdentityHandler` (codegen area): its
+`type != Object` check could not be tested, because no schema with an object identity compiles.
+
+**Why open:** the fix is a design choice. The handler could fall through and enrich the object
+like any other, or `identity()` could be removed from `SchemaObject`. Pinned by an `it.failing`
+test in `core/src/codegen/handlers/enrichment/EnrichmentObjectIdentityHandler.test.ts`.
+
 ## Orientation for a new session
 
 **Where the test program lives**
