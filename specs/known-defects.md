@@ -2383,6 +2383,19 @@ read, and every cross-tab receive, on such a schema crashed.
 sure the `enriched` object exists when the identity sits at the root. Pinned by
 `core/src/codegen/identityOnlySchema.test.ts`.
 
+## #104 — a processor that caught its own callback's error hung the caller — **FIXED** (2026-12-12)
+
+The synchronous half of #84. When a processor reported an error while the trampoline was running,
+`TrampolinePipeline` and `WorkPipeline` still threw it out of the callback and relied on the loop
+to catch it. A processor that wraps its callback in `try`/`catch` (common around driver calls)
+caught that throw instead, the step returned as if it were waiting, and `done` was never called.
+
+**Found by** mutation testing (`tooling/stryker/collections.mjs`): the `isRunning === false` check
+survived as `true`. **Fix:** the callback now reports `done` and returns in both cases, so a
+reported error never throws into the processor. Pinned by "reports an error once when the
+processor swallows what its callback throws" in `TrampolinePipeline.test.ts` and the unit version
+in `TrampolinePipeline.work.test.ts`.
+
 ## Orientation for a new session
 
 **Where the test program lives**

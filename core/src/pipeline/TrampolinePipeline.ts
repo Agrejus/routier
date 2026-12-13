@@ -56,13 +56,8 @@ export class TrampolinePipeline<TInitial, TCurrent = TInitial> {
                             if (error) {
                                 logger.error(`Error reported by processor at index ${idx}:`, error);
                                 hasErrored = true;
-
-                                if (isRunning === false) {
-                                    done(currentData as TFinal, error);
-                                    return;
-                                }
-
-                                throw error;
+                                done(currentData as TFinal, error);
+                                return;
                             }
 
                             // If no error, proceed as before
@@ -224,13 +219,8 @@ export class WorkPipeline {
                             if (result.ok === Result.ERROR) {
                                 logger.error(`Error reported by AsyncPipeline at index ${idx}:`, result.error);
                                 hasErrored = true;
-
-                                if (isRunning === false) {
-                                    done(Result.error(result.error));
-                                    return;
-                                }
-
-                                throw result.error;
+                                done(Result.error(result.error));
+                                return;
                             }
 
                             // If no error, proceed as before
