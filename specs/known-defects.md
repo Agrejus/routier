@@ -1,7 +1,7 @@
 # Known defects
 
-Status: 97 of 103 fixed. Open: #74, #77, #79, #81, #100, #102.
-Date: 2026-12-11
+Status: 97 of 105 fixed. Open: #74, #77, #79, #81, #100, #102, #104, #105.
+Date: 2026-12-12
 
 Defects 1–10 came from the functional test program. #11–#13 came from the stress program
 (`tooling/stress/`, see `specs/stress-testing.md`) and are the reason it exists: all three are
@@ -2399,6 +2399,20 @@ schema that uses it fails at compile.
 **Why open:** the fix is a design choice. The handler could fall through and enrich the object
 like any other, or `identity()` could be removed from `SchemaObject`. Pinned by an `it.failing`
 test in `core/src/codegen/handlers/enrichment/EnrichmentObjectIdentityHandler.test.ts`.
+
+## #105 — an optional literal property loses its allowed values — **OPEN** (2026-12-12)
+
+`s.number(1, 2).optional()` and `s.string("a", "b").optional()` drop their literals. The
+`SchemaBase` constructor copies other settings from the schema it wraps, but not `literals`. The
+enum is therefore missing from the property and from the JSON Schema built from it, and a schema
+rebuilt from that JSON accepts any value.
+
+**Found by** mutation testing of `standardJsonSchema.ts` (codegen area): the literals test only
+passed with the value marked required.
+
+**Why open:** a plain copy of `literals` in `SchemaBase` would also reach `SchemaArray`, which
+passes its item schema as `entity`, so an array would take on its items' literals. The fix needs
+the wrapping modifiers to copy `literals` without the array path doing the same.
 
 ## Orientation for a new session
 
