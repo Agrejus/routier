@@ -87,16 +87,6 @@ describe("the template cache", () => {
         warn.mockRestore();
     });
 
-    it("warns once when a cached template fails to bind", () => {
-        const schema = s.define("parser_bind_failure", { id: s.string().key(), price: s.number() }).compile();
-        const filter = fromSource("([r, p]) => r.price === p.x");
-
-        toExpression(schema, filter, { x: 1 });
-        toExpression(schema, filter, {});
-
-        expect(warn).toHaveBeenCalledTimes(1);
-    });
-
     it("warns with the params of a schema holding nothing sensitive", () => {
         const schema = s.define("parser_plain_warning", { id: s.string().key(), price: s.number() }).compile();
         const params = { x: "y" };

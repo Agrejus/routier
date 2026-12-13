@@ -56,8 +56,18 @@ describe("template interpolation holding quoted text", () => {
         ["a template-quoted brace", "r => r.name === `a${`}`}b`", "a}b"],
         ["an escaped quote before a brace", 'r => r.name === `a${"\\"}"}b`', 'a"}b'],
         ["a nested interpolation", 'r => r.name === `a${`b${"c"}`}`', "abc"],
+        ["an escaped quote after other text", 'r => r.name === `${"a\\"}"}`', 'a"}'],
     ])("reads %s", (_, source, expected) => {
         expect(treeOf(source)).toEqual(strictEquals("name", expected));
+    });
+
+    it("counts braces outside quotes", () => {
+        expect(treeOf("r => r.name === `${/a{2}/.test(r.other)}`")).toEqual(compare(
+            "equals",
+            property("name"),
+            call("to-string", call("matches", property("other"), [regex("a{2}")])),
+            { strict: true }
+        ));
     });
 
     it("refuses a quoted string that never closes", () => {
