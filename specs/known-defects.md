@@ -1,7 +1,7 @@
 # Known defects
 
-Status: 99 of 107 fixed (#105 pending test run). Open: #74, #77, #79, #81, #100, #102, #104, #107.
-Date: 2026-12-12
+Status: 100 of 109 fixed (#79 and #105 pending test run). Open: #74, #77, #81, #100, #102, #104, #107, #108, #109.
+Date: 2026-12-25
 
 Defects 1–10 came from the functional test program. #11–#13 came from the stress program
 (`tooling/stress/`, see `specs/stress-testing.md`) and are the reason it exists: all three are
@@ -1859,19 +1859,32 @@ Fixed by gating the re-query's callback on the subscription still being open. Pi
 `datastore/src/data-access/subscriptionDispose.test.ts` and the
 `recomputing -DISPOSE-> abandoned -RESOLVE-> disposed` path of the live query chart.
 
-## #79 — a first result that lands after unsubscribe still calls back — **OPEN**
+## #79 — a first result that lands after unsubscribe still calls back — **FIXED (pending test run)**
 
-A subscribed terminal (`toArray`, `first`, `count` and the rest) runs its first query outside
-the subscription, so unsubscribing does not stop that result. The framework bindings are not
+A subscribed terminal (`toArray`, `first`, `count` and the rest) ran its first query outside
+the subscription, so unsubscribing did not stop that result. The framework bindings were not
 affected: `subscribeLiveQuery` in `core/src/results/liveQuery.ts` drops results once its
-`active` flag is off. The Vue run of the chart passes every path.
+`active` flag is off.
 
-Pinned by `it.failing` in `datastore/src/data-access/subscriptionDispose.test.ts` and the
-`loading -DISPOSE-> abandoned -RESOLVE-> disposed` paths of the live query chart.
+**Fix:** each subscribed terminal call now opens its own gate
+(`datastore/src/queryable/subscriptionGate.ts`). The first query's callback passes through the
+gate. The unsubscribe the terminal returns shuts the gate, then stops the subscription. Re-queries
+are still gated by `DataBridge.subscribe`, as since #78. One live query used for two terminals
+keeps two gates, so stopping one does not stop the other.
 
-Left open because the fix touches every subscribed terminal in `SelectionQueryable`. Each one
-hands the same callback to its first query and to `subscribeQuery`, and the gate has to cover
-both.
+Covers `toArray`, `first`, `firstOrUndefined`, `some`, `count`, `distinct`, `toGroup`, `min`,
+`max` and `sum`. `every` and `remove` return no unsubscribe, so nothing can close their gate; see
+#108 and #109.
+
+Pinned by:
+- `datastore/src/data-access/subscriptionDispose.test.ts`: the former `it.failing`, now run for
+  every terminal above, plus tests that a held or prompt first result still arrives while
+  subscribed, re-queries still arrive, a double unsubscribe is safe, two terminals on one live
+  query stop on their own, and a query that is not subscribed still calls back.
+- `datastore/src/queryable/subscriptionGate.test.ts`: the gate on its own.
+- The `loading -DISPOSE-> abandoned -RESOLVE-> disposed` paths of the live query chart
+  (`datastore/src/data-access/DataBridge.chart.test.ts`), no longer marked as a known defect.
+
 ## #80 — a read that overlapped a write cached the rows from before it — **FIXED** (2026-12-11)
 
 `CacheDbPlugin` stored a missed read's rows when the inner read answered. A write cleared the
@@ -2443,6 +2456,23 @@ and `tag()`. Each of these wraps it in a new schema, and the `SchemaBase` constr
 foreign key on the property.
 
 **Found by** reading `SchemaBase` while fixing #105. Not confirmed by a run. Not pinned yet.
+
+## #108 — a subscribed `every` returns no unsubscribe and never re-runs — **OPEN** (2026-12-25)
+
+`subscribe().every(...)` returns `undefined`, not an unsubscribe function. `every` returns what
+`_query` returns, and `_query` returns nothing (`SelectionQueryable.ts`). It also never calls
+`subscribeQuery`, so the result is not live: it runs once and does not re-run on change.
+
+**Found by** reading, while fixing #79. Not confirmed by a run, and not pinned.
+
+## #109 — a subscribed `remove` starts a subscription nobody can stop — **OPEN** (2026-12-25)
+
+`subscribe().remove(...)` calls `_remove`, which subscribes through `subscribeQuery`. `remove`
+returns `void` and drops that unsubscribe, so the subscription stays open for the life of the
+store. Every later change to the schema re-runs the query and calls the callback with the rows
+it finds, without removing them.
+
+**Found by** reading, while fixing #79. Not confirmed by a run, and not pinned.
 
 ## Orientation for a new session
 

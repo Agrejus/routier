@@ -125,7 +125,6 @@ One live query, from `subscribe()` until you unsubscribe.
 
 - `loading` and `recomputing` mean a query is out and its result has not arrived.
 - `abandoned` means you unsubscribed while a query was out. When that result arrives, your callback must not run.
-- Known defect #79: a first result that arrives after you unsubscribe still reaches the callback. The framework bindings drop it.
 
 ```mermaid
 stateDiagram-v2
