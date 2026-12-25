@@ -1,6 +1,6 @@
 import { describe, expect, it } from '@jest/globals';
 import { s, type CompiledSchema, type InferType } from '@routier/core/schema';
-import { ImmutableUpdates, type PendingUpdate } from './ImmutableUpdates';
+import { changesSince, ImmutableUpdates, type PendingUpdate } from './ImmutableUpdates';
 
 const rows = s.define('immutableSettleRows', {
     id: s.string().key(),
@@ -158,5 +158,29 @@ describe('ImmutableUpdates.settle', () => {
 
         expect(updates.current('a')).not.toBe(row);
         expect(row.name).toBe('v1');
+    });
+});
+
+describe('changesSince', () => {
+    it('is empty for the same value', () => {
+        const row = { name: 'a', tags: ['x'] };
+
+        expect(changesSince(row, row)).toEqual({});
+    });
+
+    it('holds a changed property', () => {
+        expect(changesSince({ name: 'a', price: 1 }, { name: 'b', price: 1 })).toEqual({ name: 'b' });
+    });
+
+    it('leaves out a copied array that holds the same items', () => {
+        expect(changesSince({ tags: ['x'] }, { tags: ['x'] })).toEqual({});
+    });
+
+    it('holds an array whose items changed', () => {
+        expect(changesSince({ tags: ['x'] }, { tags: ['y'] })).toEqual({ tags: ['y'] });
+    });
+
+    it('holds the changed part of a nested object', () => {
+        expect(changesSince({ address: { city: 'a', zip: '1' } }, { address: { city: 'b', zip: '1' } })).toEqual({ address: { city: 'b' } });
     });
 });

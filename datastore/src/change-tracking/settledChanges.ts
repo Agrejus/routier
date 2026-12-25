@@ -28,7 +28,7 @@ export const settleUnsavedRows = <TRow>(slots: readonly UnsavedRow<TRow>[], kept
             continue;
         }
 
-        if (kept.has(slot.current)) {
+        if (kept.has(slot.sending ?? slot.current)) {
             stillPending.push(slot);
         } else {
             slot.state = "discarded";

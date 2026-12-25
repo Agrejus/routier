@@ -14,12 +14,21 @@ export const markSending = <TRow extends object>(rows: UnsavedRows<TRow>, sent: 
     }
 };
 
-export const releaseSending = <TRow extends object>(rows: UnsavedRows<TRow>, sent: readonly TRow[]) => {
+export const releaseSending = <TRow extends object>(rows: UnsavedRows<TRow>, sent: readonly TRow[], replace: (sent: TRow, current: TRow) => void) => {
     for (const entity of sent) {
         const slot = rows.get(entity);
 
-        if (slot?.sending === entity) {
-            slot.sending = undefined;
+        if (slot?.sending !== entity) {
+            continue;
+        }
+
+        slot.sending = undefined;
+
+        if (slot.state === "pending" && slot.current !== entity) {
+            replace(entity, slot.current);
         }
     }
 };
+
+export const updatedWhileSending = <TRow extends object>(slot: UnsavedRow<TRow> | undefined, sent: TRow) =>
+    slot != null && slot.current !== sent ? slot.current : undefined;

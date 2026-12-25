@@ -123,12 +123,11 @@ export class ImmutableUpdates<TEntity extends {}> {
             return;
         }
 
-        const since = Object.entries(diff(sent.current, latest.current))
-            .filter(([key]) => sameValue(valueAtKey(sent.current, key), valueAtKey(latest.current, key)) === false);
+        const since = changesSince(sent.current, latest.current);
         const attached = resolveAttached(id);
 
-        if (attached != null && since.length > 0) {
-            this.update(attached, Object.fromEntries(since), resolveAttached);
+        if (attached != null && Object.keys(since).length > 0) {
+            this.update(attached, since, resolveAttached);
         }
     }
 
@@ -233,3 +232,7 @@ export function diff(base: Record<string, any>, next: Record<string, any>): Reco
 
     return changed;
 }
+
+export const changesSince = (sent: Record<string, any>, latest: Record<string, any>): Record<string, any> =>
+    Object.fromEntries(Object.entries(diff(sent, latest))
+        .filter(([key]) => sameValue(valueAtKey(sent, key), valueAtKey(latest, key)) === false));

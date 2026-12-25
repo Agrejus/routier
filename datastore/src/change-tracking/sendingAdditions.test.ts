@@ -1,7 +1,7 @@
 import { describe, expect, it } from '@jest/globals';
 import { s } from '@routier/core/schema';
 import { UnknownKeyAdditions } from './additions/UnknownKeyAdditions';
-import { isSending, markSending, releaseSending } from './sendingAdditions';
+import { isSending, markSending, releaseSending, updatedWhileSending } from './sendingAdditions';
 import { UnsavedRow } from './settledChanges';
 
 type Row = { name: string };
@@ -39,13 +39,15 @@ describe('markSending', () => {
     });
 });
 
+const noReplace = () => undefined;
+
 describe('releaseSending', () => {
     it('clears the mark of a row the save sent', () => {
         const row = { name: 'a' };
         const rows = rowsOf(slotOf(row));
         markSending(rows, [row]);
 
-        releaseSending(rows, [row]);
+        releaseSending(rows, [row], noReplace);
 
         expect(isSending(rows, row)).toBe(false);
     });
@@ -56,9 +58,70 @@ describe('releaseSending', () => {
         const rows = rowsOf(slotOf(row), slotOf(other));
         markSending(rows, [row, other]);
 
-        releaseSending(rows, [other]);
+        releaseSending(rows, [other], noReplace);
 
         expect(isSending(rows, row)).toBe(true);
+    });
+
+    it('puts back the latest value of a pending row updated while sending', () => {
+        const row = { name: 'a' };
+        const slot = slotOf(row);
+        const rows = rowsOf(slot);
+        const replaced: [Row, Row][] = [];
+        markSending(rows, [row]);
+        slot.current = { name: 'b' };
+
+        releaseSending(rows, [row], (sent, current) => replaced.push([sent, current]));
+
+        expect(replaced).toEqual([[row, slot.current]]);
+    });
+
+    it.each<[string, UnsavedRow<Row>['state'], boolean]>([
+        ['a pending row not updated', 'pending', false],
+        ['a saved row updated', 'saved', true],
+    ])('puts nothing back for %s', (_, state, updated) => {
+        const row = { name: 'a' };
+        const slot = slotOf(row);
+        const rows = rowsOf(slot);
+        const replaced: Row[] = [];
+        markSending(rows, [row]);
+        slot.state = state;
+        slot.current = updated ? { name: 'b' } : row;
+
+        releaseSending(rows, [row], sent => replaced.push(sent));
+
+        expect(replaced).toEqual([]);
+    });
+
+    it('puts nothing back for a row it did not mark', () => {
+        const row = { name: 'a' };
+        const slot = slotOf(row);
+        const replaced: Row[] = [];
+        slot.current = { name: 'b' };
+
+        releaseSending(rowsOf(slot), [row], sent => replaced.push(sent));
+
+        expect(replaced).toEqual([]);
+    });
+});
+
+describe('updatedWhileSending', () => {
+    it('is the latest value of a row updated since it was sent', () => {
+        const row = { name: 'a' };
+        const slot = slotOf(row);
+        slot.current = { name: 'b' };
+
+        expect(updatedWhileSending(slot, row)).toBe(slot.current);
+    });
+
+    it('is undefined for a row not updated', () => {
+        const row = { name: 'a' };
+
+        expect(updatedWhileSending(slotOf(row), row)).toBeUndefined();
+    });
+
+    it('is undefined for a row with no slot', () => {
+        expect(updatedWhileSending(undefined, { name: 'a' })).toBeUndefined();
     });
 });
 

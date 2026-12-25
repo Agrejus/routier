@@ -66,6 +66,20 @@ describe('settleUnsavedRows', () => {
         expect(discarded.state).toBe('discarded');
     });
 
+    it('keeps a pending slot whose kept row is the one it is sending', () => {
+        const sending = { ...slot({ id: 'later' }), sending: first };
+
+        expect(settleUnsavedRows([sending], new Set([first]))).toEqual([sending]);
+        expect(sending.state).toBe('pending');
+    });
+
+    it('discards a sending slot whose sent row is not kept', () => {
+        const sending = { ...slot(second), sending: first };
+
+        expect(settleUnsavedRows([sending], new Set([second]))).toEqual([]);
+        expect(sending.state).toBe('discarded');
+    });
+
     it('returns nothing for no slots', () => {
         expect(settleUnsavedRows([], new Set([first]))).toEqual([]);
     });

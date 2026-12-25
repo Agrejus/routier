@@ -2992,14 +2992,39 @@ Pinned by:
   again after a failed save.
 - `sentTags.test.ts`: the helpers on their own.
 
-## #123 — an edit to an add in flight is lost on immutable and diff collections — **OPEN** (2026-12-25)
+## #123 — an edit to an add in flight is lost on immutable and diff collections — **FIXED (pending test run)** (2026-12-25)
 
 The #117 fix covers proxy collections. On an immutable collection, `update()` of a row whose
 add is in flight replaces the pending addition. With a known key the echo is merged over the new
 value and the edit is lost. With an identity key the echo cannot find its addition and
 `mergeChanges` throws. On a diff collection the echo is merged over the caller's object.
 
-**Found by** reading, while fixing #117. Not confirmed by a run, and not pinned.
+**Found by** reading, while fixing #117.
+
+**Fix:** builds on the in-flight mark from #121.
+- Immutable: `update()` of a row whose add is in flight no longer replaces the pending
+  addition, so the echo finds the value it sent. The slot keeps the newest value.
+- When the add lands, what changed since the sent value becomes a pending immutable update of the
+  stored row. Its `previous` is the stored value.
+- When the save fails, the newest value replaces the pending addition, and the next save adds it.
+- Diff: `prepareAdditions` keeps its own serialized copy of each add it sends. A plugin may change
+  the copy it is given, so that one is not used.
+- When the add lands, each root that differs from that copy keeps its value now, as #116 does for
+  an update. The stored row becomes the baseline, so the row stays dirty.
+- With no edit during the save, the merge is the same as before. A diff add costs one more
+  serialize per save.
+
+Pinned by:
+- `datastore/src/change-tracking/editDuringAddModes.test.ts`, immutable: the held add stores the
+  value it sent; one pending update; `previous` is the stored value; the next save stores it and
+  goes clean; later updates through either generation; two updates during the save; a failed
+  save; a second save held behind the first does not add it again; set back to the sent value;
+  an identity key; no update during the save.
+- The same file, diff: the edit keeps its value; the held add stores the value it sent; one
+  pending update; `previous` is the stored value; the next save stores it and goes clean; a
+  nested edit; set back to the sent value; a failed save; an identity key; no edit.
+- `changesSince` in `ImmutableUpdates.settle.test.ts`; `releaseSending` and `updatedWhileSending`
+  in `sendingAdditions.test.ts`; a sending slot in `settledChanges.test.ts`.
 
 ## #124 — a `markDirty()` made during a save is dropped on an immutable or marked diff row — **OPEN** (2026-12-25)
 
@@ -3010,6 +3035,16 @@ Two corners the #116 and #118 fixes do not reach:
   edit made to it during the save is merged over, as #116 was.
 
 **Found by** reading, while fixing #116 and #118. Not confirmed by a run, and not pinned.
+
+## #127 — a diff-tracked edit during a save keeps a stale etag — **OPEN** (2026-12-25)
+
+A sibling of #116. `mergeChanges` finds the roots edited during a save by comparing the entity
+with the serialized entity the save sent. The in-process plugins stamp a new etag into that same
+object (`stampEtag` in `EphemeralDataPlugin.bulkPersist`). When a diff row with an etag is edited
+during the save, the etag root then reads as edited, so the entity keeps its old etag while the
+stored row has the new one. The next checked write may be refused as a conflict.
+
+**Found by** reading, while fixing #123. Not confirmed by a run, and not pinned.
 
 ## Orientation for a new session
 

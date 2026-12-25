@@ -9,11 +9,11 @@ import { SchemaPersistChanges, SchemaPersistResult, TagCollection } from "@routi
 import { GenericFunction } from "@routier/core/types";
 import { CallbackResult, Result } from "@routier/core/results";
 import { assertIsNotNull } from "@routier/core";
-import { applyPatch, ImmutableUpdates, PendingUpdate, UpdateRecipe } from "./ImmutableUpdates";
+import { applyPatch, changesSince, ImmutableUpdates, PendingUpdate, UpdateRecipe } from "./ImmutableUpdates";
 import { clearRemovedValues } from "./clearRemovedValues";
 import { keepPendingEdits, pendingPaths, rootOf, sameValue, SentPaths, sentPathsOf, valueAtKey, withCurrentRoots } from "./editsDuringSave";
 import { partitionSent, settleUnsavedRows, UnsavedRow } from "./settledChanges";
-import { isSending, markSending, releaseSending } from "./sendingAdditions";
+import { isSending, markSending, releaseSending, updatedWhileSending } from "./sendingAdditions";
 import { copyOfTags, settleSentTags } from "./sentTags";
 
 const noSentPaths: SentPaths = new Map();
@@ -94,6 +94,7 @@ type SentUpdate<TEntity extends {}> = {
 type SentAdditions<TEntity extends {}> = {
     entities: readonly InferCreateType<TEntity>[];
     paths: ReadonlyMap<InferCreateType<TEntity>, SentPaths>;
+    serialized: ReadonlyMap<InferCreateType<TEntity>, object>;
 };
 
 const PLAIN_PRIMITIVE_TYPES = new Set<SchemaTypes>([SchemaTypes.String, SchemaTypes.Number, SchemaTypes.Boolean]);
@@ -410,8 +411,13 @@ Plugin Document: ${JSON.stringify(add, null, 2)}`
             const id = this.schema.getId(add);
             const sentPaths = sentAdditions?.paths.get(found) ?? noSentPaths;
             const edited = isEditedSince(found, sentPaths);
+            const slot = this.unsavedRows.get(found as object);
+            const updated = updatedWhileSending(slot, found);
+            const immutableEdits = updated === undefined ? {} : changesSince(found, updated);
+            const sentEntity = sentAdditions?.serialized.get(found);
+            const snapshotEdits = sentEntity === undefined ? [] : this.rootsChangedFrom(found as InferType<TEntity>, sentEntity);
 
-            if (edited === false) {
+            if (edited === false && snapshotEdits.length === 0) {
                 this.schema.merge(found, deserializedAdd);
                 markPersisted(found);
                 result.adds[i] = this.schema.clone(found as InferType<TEntity>);
@@ -423,15 +429,17 @@ Plugin Document: ${JSON.stringify(add, null, 2)}`
                 result.adds[i] = this.mergeTracked(this.canonicalAttachments.get(id), deserializedAdd, { key: id, paths: sentPaths, snapshot: undefined, marks: undefined });
             }
 
-            // `found` is the generation the merge just gave the assigned identity to, so it
-            // is the only one a later `update()` can resolve by id. Point the slot at it and
-            // every reference the caller holds — including the one from before the save —
-            // keeps working.
-            const slot = this.unsavedRows.get(found as object);
+            if (snapshotEdits.length > 0) {
+                result.adds[i] = this.mergeKeepingSnapshotEdits(this.canonicalAttachments.get(id), deserializedAdd, snapshotEdits);
+            }
 
             if (slot != null) {
                 slot.current = found;
                 slot.state = "saved";
+            }
+
+            if (Object.keys(immutableEdits).length > 0) {
+                this.immutable.update(found as InferType<TEntity>, immutableEdits, key => this.canonicalAttachments.get(key)?.doc);
             }
         }
 
@@ -499,14 +507,14 @@ Plugin Document: ${JSON.stringify(add, null, 2)}`
     }
 
     private rootsEditedSince(doc: InferType<TEntity>, sent: { hash: string; entity: InferType<TEntity> }) {
-        if (this.contentHash(doc) === sent.hash) {
-            return [];
-        }
+        return this.contentHash(doc) === sent.hash ? [] : this.rootsChangedFrom(doc, sent.entity);
+    }
 
+    private rootsChangedFrom(doc: InferType<TEntity>, sentEntity: object) {
         const current = this.schema.preprocess(doc);
 
         return this.rootProperties
-            .filter(property => sameValue(valueAtKey(current, property.getResolvedName()), valueAtKey(sent.entity, property.getResolvedName())) === false)
+            .filter(property => sameValue(valueAtKey(current, property.getResolvedName()), valueAtKey(sentEntity, property.getResolvedName())) === false)
             .map(property => property.name);
     }
 
@@ -884,7 +892,9 @@ Plugin Document: ${JSON.stringify(add, null, 2)}`
             ? recipe(base as InferType<TEntity>)
             : applyPatch(base as Record<string, any>, recipe) as InferType<TEntity>;
 
-        this.additions.replace(base, next as InferCreateType<TEntity>);
+        if (slot.sending === undefined) {
+            this.additions.replace(base, next as InferCreateType<TEntity>);
+        }
 
         slot.current = next as InferCreateType<TEntity>;
         this.unsavedRows.set(next as object, slot);
@@ -1246,17 +1256,24 @@ Plugin Document: ${JSON.stringify(add, null, 2)}`
 
         const sent = this.additions.values().filter(entity => isInFlight(entity) === false);
         const paths = new Map<InferCreateType<TEntity>, SentPaths>();
+        const serialized = new Map<InferCreateType<TEntity>, object>();
+        const keepsSerialized = this.changeTrackingType === "diff";
         const result = sent.map(entity => {
             const tracking = trackingOfEntity(entity);
+            const prepared = this.schema.preprocess(entity) as InferCreateType<TEntity>;
 
             if (tracking?.isDirty === true) {
                 paths.set(entity, sentPathsOf(tracking.raw ?? entity, tracking.changes));
             }
 
-            return this.schema.preprocess(entity) as InferCreateType<TEntity>;
+            if (keepsSerialized) {
+                serialized.set(entity, this.schema.preprocess(entity));
+            }
+
+            return prepared;
         });
 
-        this.sentAdditions.set(result, { entities: sent, paths });
+        this.sentAdditions.set(result, { entities: sent, paths, serialized });
 
         return result;
     }
@@ -1266,7 +1283,7 @@ Plugin Document: ${JSON.stringify(add, null, 2)}`
     }
 
     endSave(sentAdds: readonly InferCreateType<TEntity>[]) {
-        releaseSending(this.unsavedRows, this.sentAdditions.get(sentAdds)?.entities ?? []);
+        releaseSending(this.unsavedRows, this.sentAdditions.get(sentAdds)?.entities ?? [], (sent, current) => this.additions.replace(sent, current));
     }
 
     clearChanges() {
