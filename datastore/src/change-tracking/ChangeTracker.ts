@@ -158,7 +158,7 @@ export class ChangeTracker<TEntity extends {}> {
     private readonly sentEdits = new WeakMap<object, SentUpdate<TEntity>>();
     private readonly sentAdditions = new WeakMap<object, SentAdditions<TEntity>>();
     private readonly sentRemovals = new WeakMap<object, readonly InferType<TEntity>[]>();
-    private readonly sentImmutableUpdates = new WeakMap<object, { key: IdType; update: PendingUpdate<TEntity> }>();
+    private readonly sentImmutableUpdates = new WeakMap<object, { key: IdType; update: PendingUpdate<TEntity>; marks: number | undefined }>();
 
     /**
      * Set when the collection was declared with `.softDelete()`. Null means a removal really
@@ -262,6 +262,10 @@ export class ChangeTracker<TEntity extends {}> {
         const hash = this.contentHash(attachment.doc);
 
         return hash === attachment.snapshotHash ? undefined : hash;
+    }
+
+    private markedSnapshotHash(attachment: Attachment<TEntity>, changeType: EntityChangeType) {
+        return changeType === "markedDirty" && attachment.snapshotHash != null ? this.contentHash(attachment.doc) : undefined;
     }
 
     private persistedStateOf(entity: InferType<TEntity>) {
@@ -368,7 +372,7 @@ export class ChangeTracker<TEntity extends {}> {
             const deserializedUpdate = this.schema.deserialize(update);
 
             if (this.immutable.has(id)) {
-                this.attach(id, deserializedUpdate as InferType<TEntity>, "notModified");
+                this.attach(id, deserializedUpdate as InferType<TEntity>, found.marks === sentByKey.get(id)?.marks ? "notModified" : "markedDirty");
                 result.updates[i] = this.schema.clone(deserializedUpdate as InferType<TEntity>);
                 continue;
             }
@@ -483,7 +487,7 @@ Plugin Document: ${JSON.stringify(add, null, 2)}`
         const byKey = new Map<IdType, SentUpdate<TEntity>>();
 
         for (const info of sent) {
-            const record = this.sentEdits.get(info.entity);
+            const record = this.sentEdits.get(info.entity) ?? this.sentImmutableEdit(info.entity);
 
             if (record != null) {
                 byKey.set(record.key, record);
@@ -491,6 +495,12 @@ Plugin Document: ${JSON.stringify(add, null, 2)}`
         }
 
         return byKey;
+    }
+
+    private sentImmutableEdit(entity: object): SentUpdate<TEntity> | undefined {
+        const record = this.sentImmutableUpdates.get(entity);
+
+        return record == null ? undefined : { key: record.key, paths: noSentPaths, snapshot: undefined, marks: record.marks };
     }
 
     private mergeTracked(found: Attachment<TEntity>, update: InferType<TEntity>, sentUpdate: SentUpdate<TEntity> | undefined) {
@@ -613,6 +623,7 @@ Plugin Document: ${JSON.stringify(add, null, 2)}`
             // only evidence is the content hash diverging from the attach-time baseline.
             const dirtyHash = changeType === "notModified" ? this.dirtySnapshotHash(canonicalAttachment) : undefined;
             const snapshotDirty = dirtyHash !== undefined;
+            const sentHash = dirtyHash ?? this.markedSnapshotHash(canonicalAttachment, changeType);
 
             if (snapshotDirty) {
                 changeType = "propertiesChanged";
@@ -637,7 +648,7 @@ Plugin Document: ${JSON.stringify(add, null, 2)}`
             this.sentEdits.set(serializedEntity, {
                 key: canonicalAttachment.key,
                 paths: sentPathsOf(rawDoc, tracking?.changes ?? {}),
-                snapshot: dirtyHash === undefined ? undefined : { hash: dirtyHash, entity: serializedEntity },
+                snapshot: sentHash === undefined ? undefined : { hash: sentHash, entity: serializedEntity },
                 marks: canonicalAttachment.marks,
             });
 
@@ -692,7 +703,7 @@ Plugin Document: ${JSON.stringify(add, null, 2)}`
 
         for (const [key, update] of this.immutable.entries()) {
             const serializedEntity = this.schema.preprocess(update.current);
-            this.sentImmutableUpdates.set(serializedEntity, { key, update });
+            this.sentImmutableUpdates.set(serializedEntity, { key, update, marks: this.canonicalAttachments.get(key)?.marks });
             changes.push({
                 entity: serializedEntity,
                 delta: this.serializeDelta(serializedEntity, update.patch),

@@ -3026,7 +3026,7 @@ Pinned by:
 - `changesSince` in `ImmutableUpdates.settle.test.ts`; `releaseSending` and `updatedWhileSending`
   in `sendingAdditions.test.ts`; a sending slot in `settledChanges.test.ts`.
 
-## #124 — a `markDirty()` made during a save is dropped on an immutable or marked diff row — **OPEN** (2026-12-25)
+## #124 — a `markDirty()` made during a save is dropped on an immutable or marked diff row — **FIXED (pending test run)** (2026-12-25)
 
 Two corners the #116 and #118 fixes do not reach:
 - An immutable row the save sent is attached again as `notModified`, so a `markDirty()` made
@@ -3034,7 +3034,23 @@ Two corners the #116 and #118 fixes do not reach:
 - A diff row that was marked dirty before the save is sent without its content hash, so an
   edit made to it during the save is merged over, as #116 was.
 
-**Found by** reading, while fixing #116 and #118. Not confirmed by a run, and not pinned.
+**Found by** reading, while fixing #116 and #118.
+
+**Fix:**
+- `getAttachmentsChanges` records the `markDirty()` count it sent with each immutable update, as
+  #118 does for the other rows.
+- When the update lands, the row is attached again as `markedDirty` if the count moved during
+  the save, and as `notModified` otherwise, the same as before.
+- A diff row sent as marked dirty now records its content hash too. When it lands, #116's check
+  finds an edit made during the save and keeps it.
+- That is one hash per marked diff row per save. Rows not marked are unchanged.
+
+Pinned by `datastore/src/change-tracking/markDirtyDuringSaveModes.test.ts`:
+- Immutable: the row saves again; the next save sends it as marked dirty and settles it; an
+  update made during the save as well; a row marked only before the save settles.
+- Diff: the edit keeps its value; the held save stores what it sent; one pending update; the next
+  save stores it and goes clean; set back to the sent value; a row marked before the save with no
+  edit settles; an edit made before the save is stored.
 
 ## #127 — a diff-tracked edit during a save keeps a stale etag — **OPEN** (2026-12-25)
 
