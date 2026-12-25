@@ -2728,7 +2728,7 @@ with pending edits stays dirty through #77's fix; one with only `markDirty()` do
 **Found by** reading, while fixing #77. Pinned by `it.failing` in
 `editDuringSave.siblings.test.ts`.
 
-## #119 — a late request for a dead-lettered change can undo the change that retired it — **OPEN** (2026-12-25)
+## #119 — a late request for a dead-lettered change can undo the change that retired it — **FIXED (pending test run)** (2026-12-25)
 
 A sibling of #100. A flush times out while its request is still on the way. The retry of the same
 change is then refused, so the row is dead-lettered. A newer change of another kind for the same
@@ -2740,7 +2740,38 @@ It needs a server that refuses a change once and then accepts the same change. T
 check it: no config turns on both `StaleDelivery` and rejects with `LocalKeepsIntent`. A fix could
 also list the opIds of the dead rows a confirmed change retires.
 
-**Found by** reading, while fixing #100. Not confirmed by a run, and not pinned.
+**Found by** reading, while fixing #100. Not confirmed by a run.
+
+**Fix:** a flushed change now also lists the dead rows it will retire.
+- `getUnsyncedEntitiesForFlush` keeps the entity's dead rows aside. A dead row is listed when
+  confirming the change would retire it: same collection and row, and a seq at or below the
+  change's. A dead row with no seq counts as oldest, as before.
+- The dead row's opId and its own superseded list join the change's `supersededOpIds`. The dead
+  row is still not sent and is not part of the unit's rows.
+- The 64 bound applies to the whole list, newest first. The wire format is unchanged, and a
+  change that retires no dead row sends the same body as before.
+- The server guide says the list can include a dead-lettered change.
+
+**Model:** `UnsyncedQueue.tla` has a `CoverDead` constant. With `Supersede` and `CoverDead` on, a
+unit also covers the dead rows its confirm retires. Every existing config sets it on.
+`MC_stale_dead.cfg` turns on stale delivery and one reject and should pass.
+`MC_stale_dead_unfixed.cfg` turns `CoverDead` off and should violate `LocalKeepsIntent`.
+Neither has been run.
+
+Pinned by:
+- `plugins/replication/src/UnsyncedQueue.deadSuperseded.test.ts`: the dead row is listed, with its
+  own list, newest first among pending rows, and not sent; a dead row newer than the change,
+  of another row or of another collection is not listed; a legacy dead row with no seq is
+  listed, one with no opId is not; only dead rows means no unit; the dead row is still retired
+  on confirm; the 64 bound holds with dead rows.
+- `plugins/replication/src/supersededOpIds.test.ts`: the `supersededByWinner` cases with retired
+  rows.
+- `plugins/replication/src/HttpSwrDbPlugin.deadLetters.test.ts`: the add that retires a
+  dead-lettered remove sends its opId in `meta.supersededOpIds`, and a plain add sends none.
+- `tooling/formal/src/trace/unsyncedQueue.trace.test.ts`: the late request for the dead remove
+  is dropped and the add stays.
+- `tooling/formal/tla/UnsyncedQueue/UnsyncedQueue.test.ts`: `MC_stale_dead.cfg` passes,
+  `MC_stale_dead_unfixed.cfg` is violated.
 
 ## #120 — an array takes its item's other settings — **FIXED (pending test run)** (2026-12-25)
 

@@ -21,4 +21,16 @@ describe("UnsyncedQueue model", () => {
 
         expect(result.verdict).toMatchObject({ kind: "violated", property: "LocalKeepsIntent" });
     }, 120000);
+
+    it("keeps the change that retired a dead-lettered one when the dead request lands late", async () => {
+        const result = await runTlc(job("MC_stale_dead.cfg"));
+
+        expect(result.verdict.kind).toBe("passed");
+    }, 120000);
+
+    it("loses the change that retired a dead-lettered one when dead rows are not superseded", async () => {
+        const result = await runTlc(job("MC_stale_dead_unfixed.cfg"));
+
+        expect(result.verdict).toMatchObject({ kind: "violated", property: "LocalKeepsIntent" });
+    }, 120000);
 });

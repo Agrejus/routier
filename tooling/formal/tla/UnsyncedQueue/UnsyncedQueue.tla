@@ -1,7 +1,7 @@
 ---- MODULE UnsyncedQueue ----
 EXTENDS Integers, FiniteSets
 
-CONSTANTS Entities, MaxWrites, MaxFaults, MaxRejects, StaleDelivery, Supersede
+CONSTANTS Entities, MaxWrites, MaxFaults, MaxRejects, StaleDelivery, Supersede, CoverDead
 
 Kinds == {"add", "update", "remove"}
 Absent == -1
@@ -44,8 +44,13 @@ GroupCovers(g) ==
     IF Supersede
     THEN (UNION {r.covers \cup {r.seq} : r \in g}) \ {Newest(g).seq}
     ELSE {}
+RetiredDead(snap, e) == {d \in rows : d.dead /\ d.ent = e /\ d.seq <= Newest(Group(snap, e)).seq}
+DeadCovers(snap, e) ==
+    IF Supersede /\ CoverDead
+    THEN UNION {d.covers \cup {d.seq} : d \in RetiredDead(snap, e)}
+    ELSE {}
 UnitOf(snap, e) ==
-    [ent |-> e, kind |-> UnitKind(Group(snap, e)), op |-> Newest(Group(snap, e)).seq, covers |-> GroupCovers(Group(snap, e))]
+    [ent |-> e, kind |-> UnitKind(Group(snap, e)), op |-> Newest(Group(snap, e)).seq, covers |-> GroupCovers(Group(snap, e)) \cup DeadCovers(snap, e)]
 Units(snap) == {UnitOf(snap, e) : e \in {r.ent : r \in snap}}
 RowValue(r) == IF r.kind = "remove" THEN Absent ELSE r.seq
 PendingRows == {r \in rows : ~r.dead}

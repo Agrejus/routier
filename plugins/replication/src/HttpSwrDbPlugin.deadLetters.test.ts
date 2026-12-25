@@ -47,6 +47,34 @@ describe('HttpSwrDbPlugin dead letters', () => {
         expect([retried.revived, http.posts.length - postsBefore, await plugin.deadLetters()]).toEqual([0, 0, []]);
     });
 
+    it('tells the server that the confirmed change retires the dead-lettered one (defect #119)', async () => {
+        await persistPlugin(plugin, { adds: [{ id: 'x', name: 'First' }] });
+        await plugin.syncNow();
+        http.respondToPost((call) => (removesIn(call) ? { status: 422 } : { status: 200, body: {} }));
+        await persistPlugin(plugin, { removes: [{ id: 'x', name: 'First' }] });
+        await plugin.syncNow();
+        const [dead] = await plugin.deadLetters();
+        const postsBefore = http.posts.length;
+
+        await persistPlugin(plugin, { adds: [{ id: 'x', name: 'Again' }] });
+        await plugin.syncNow();
+
+        const sent = http.posts.slice(postsBefore).map((call) => JSON.stringify(call.body));
+        expect(sent).toEqual([expect.stringContaining(`"supersededOpIds":["${dead?.opId ?? 'missing'}"]`)]);
+    });
+
+    it('lists no superseded opIds when no dead letter is retired', async () => {
+        await persistPlugin(plugin, { adds: [{ id: 'x', name: 'First' }] });
+        await plugin.syncNow();
+        const postsBefore = http.posts.length;
+
+        await persistPlugin(plugin, { adds: [{ id: 'y', name: 'Other' }] });
+        await plugin.syncNow();
+
+        const sent = http.posts.slice(postsBefore).map((call) => JSON.stringify(call.body));
+        expect(sent.map((body) => body.includes('supersededOpIds'))).toEqual([false]);
+    });
+
     it('shows a revived change in the local store while it waits to be sent', async () => {
         await persistPlugin(plugin, { adds: [{ id: 'x', name: 'Server' }] });
         await plugin.syncNow();
