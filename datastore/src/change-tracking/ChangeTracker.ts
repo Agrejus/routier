@@ -139,6 +139,7 @@ export class ChangeTracker<TEntity extends {}> {
 
     private readonly sentEdits = new WeakMap<object, { key: IdType; paths: SentPaths }>();
     private readonly sentAdditions = new WeakMap<object, readonly InferCreateType<TEntity>[]>();
+    private readonly sentRemovals = new WeakMap<object, readonly InferType<TEntity>[]>();
 
     /**
      * Set when the collection was declared with `.softDelete()`. Null means a removal really
@@ -316,6 +317,7 @@ export class ChangeTracker<TEntity extends {}> {
 
     mergeChanges(changes: SchemaPersistResult<TEntity>, sent: SchemaPersistChanges<TEntity>) {
         const { updates, adds } = changes;
+        const { settled: removals, remaining } = partitionSent(this.removals, this.sentRemovals.get(sent.removes) ?? []);
         const result: {
             updates: InferType<TEntity>[],
             adds: InferType<TEntity>[],
@@ -323,7 +325,7 @@ export class ChangeTracker<TEntity extends {}> {
         } = {
             updates: new Array(updates.length),
             adds: new Array(adds.length),
-            removals: this.removals,
+            removals,
         }
         const sentByKey = this.sentPathsByKey(sent.updates);
 
@@ -353,7 +355,7 @@ export class ChangeTracker<TEntity extends {}> {
             found.changeType = "notModified";
         }
 
-        this.detach(this.removals);
+        this.detach(removals);
 
         for (let i = 0, length = adds.length; i < length; i++) {
             const add = adds[i];
@@ -400,9 +402,9 @@ Plugin Document: ${JSON.stringify(add, null, 2)}`
             }
         }
 
-        this.settleRemovedAttachments();
+        this.settleRemovedAttachments(removals);
+        this.removals = remaining;
         this.settleAdditions(sent.adds);
-        this.removals = [];
         this.immutable.clear();
 
         return result;
@@ -460,8 +462,8 @@ Plugin Document: ${JSON.stringify(add, null, 2)}`
         return this.schema.clone(persisted);
     }
 
-    private settleRemovedAttachments() {
-        for (const removed of this.removals) {
+    private settleRemovedAttachments(removals: readonly InferType<TEntity>[]) {
+        for (const removed of removals) {
             const found = this.canonicalAttachments.get(this.schema.getId(removed));
 
             if (found != null) {
@@ -476,6 +478,8 @@ Plugin Document: ${JSON.stringify(add, null, 2)}`
         for (let i = 0, length = this.removals.length; i < length; i++) {
             entities[i] = this.schema.prepare(this.persistedStateOf(this.removals[i]));
         }
+
+        this.sentRemovals.set(entities, this.removals.slice());
 
         return entities;
     }

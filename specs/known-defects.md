@@ -2651,23 +2651,37 @@ Pinned by:
   sent next to one it did not; two adds; an immutable `update()` of the add after the save.
 - `settledChanges.test.ts`: the helpers on their own.
 
-## #113 — a `remove()` made while a save is in flight is never saved — **OPEN** (2026-12-25)
+## #113 — a `remove()` made while a save is in flight is never saved — **FIXED (pending test run)** (2026-12-25)
 
 `mergeChanges` detaches every entity in `this.removals`, and `clearChanges()` then empties the
 list. A removal queued after the save took its changes is never sent. The row stays stored, and
 the store no longer tracks it.
 
-**Found by** reading, while fixing #77. Pinned by `it.failing` in
-`editDuringSave.siblings.test.ts`.
+**Found by** reading, while fixing #77.
 
-## #114 — a `remove()` made while a save is in flight is reported to subscribers as removed — **OPEN** (2026-12-25)
+**Fix** (with #114):
+- `prepareRemovals` records which removals each save sent, keyed by the array it hands out.
+- `mergeChanges` detaches, settles and reports only those. A removal queued during the save
+  stays queued and attached, and the next save sends it.
+- With no removal queued during the save, every queued removal is settled, the same as before.
+
+Pinned by `datastore/src/change-tracking/removeDuringSave.test.ts`: the former `it.failing`,
+now `it`; the held save does not store it; it stays pending and attached; the next save
+detaches it; a failed save; a second save held behind the first, landing in order and out of
+order; a removal the save sent next to one it did not; removing the row the save was updating.
+
+## #114 — a `remove()` made while a save is in flight is reported to subscribers as removed — **FIXED (pending test run)** (2026-12-25)
 
 `mergeChanges` returns `this.removals` as the save's removals, and `afterPersist` sends them to
 subscribers. A removal queued after the save took its changes is reported although it was never
 sent. Same cause as #113.
 
-**Found by** reading, while fixing #77. Pinned by `it.failing` in
-`editDuringSave.siblings.test.ts`.
+**Found by** reading, while fixing #77.
+
+**Fix:** the same change as #113. `mergeChanges` reports only the removals the save sent.
+
+Pinned by `removeDuringSave.test.ts`: the former `it.failing`, now `it`; the save that does send
+the removal reports it; a removal the save sent is reported.
 
 ## #115 — an immutable `update()` made while a save is in flight is never saved — **OPEN** (2026-12-25)
 
