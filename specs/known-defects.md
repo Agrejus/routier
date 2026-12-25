@@ -2825,7 +2825,7 @@ with `true`, not rows; true when a row matches; false for an empty collection; a
 filter, after a removal, and with params; no re-run after unsubscribe; a failed read calls back
 with the error; and an unsubscribed `some` still runs once.
 
-## #126 — `.tag().array()` keeps the item's type-level modifiers — **OPEN** (2026-12-25)
+## #126 — `.tag().array()` keeps the item's type-level modifiers — **FIXED (pending test run)** (2026-12-25)
 
 `SchemaTag.array()` returns `SchemaArray<typeof this, TModifiers>`, so the array keeps the item's
 modifier names in its type. `s.string().key().tag("t").array()` is typed with `"key"`, and
@@ -2833,8 +2833,23 @@ modifier names in its type. `s.string().key().tag("t").array()` is typed with `"
 of the create type. Since #120 the array keeps none of these settings at run time, so the type
 and the value disagree. `s.array()` passes `never` and is not affected.
 
-**Found by** reading, while fixing #120. Not confirmed by a run, and not pinned. No code in the
-repository uses either chain.
+**Found by** reading, while fixing #120. Not confirmed by a run. No code in the repository uses
+either chain.
+
+**Fix:** `SchemaTag.array()` now returns `SchemaArray<typeof this, never>`, like `s.array()`. The
+array's type starts with no modifiers, as its value does. The item keeps its own modifiers in the
+array's item type. The array's own modifiers, such as `.optional()` after `.array()`, still apply.
+A computed, tracked item has the modifier `"computed"` (tracking drops `"unmapped"`), so before the
+fix the array was left out of the create type; now it is required there, as at run time.
+
+This is a type-only change. Code that relied on such an array being typed as a key, or being left
+out of the create type, no longer compiles. Nothing in the repository does.
+
+Pinned by `core/type-tests/taggedArrayModifiers.ts` (checked by `npm run tsc` in `core`): a
+keyed and a plain tagged array have no modifiers, the item keeps `"key"`, an array's own
+`.optional()` applies, the keyed array is a required `string[]`, and the computed tracked array is
+in the create type and required there. A strict type check against core's source passes with the
+fix and fails four assertions without it.
 
 ## Orientation for a new session
 
