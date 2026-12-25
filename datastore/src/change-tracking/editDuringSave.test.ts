@@ -48,13 +48,13 @@ const editedWhileSaving = async () => {
 };
 
 describe('an edit made while a save is in flight', () => {
-    it.failing('keeps its value in memory (known defect #77)', async () => {
+    it('keeps its value in memory', async () => {
         const { item } = await editedWhileSaving();
 
         expect(item.name).toBe('v2');
     });
 
-    it.failing('is saved by the next save (known defect #77)', async () => {
+    it('is saved by the next save', async () => {
         const { store, reader } = await editedWhileSaving();
 
         await store.saveChangesAsync();

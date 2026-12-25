@@ -22,7 +22,7 @@ export interface IChangeTrackerStrategy<T extends {}> {
     prepareRemovals(): SchemaPersistChanges<T>["removes"];
     prepareAdditions(): SchemaPersistChanges<T>["adds"];
     getAttachmentsChanges(): SchemaPersistChanges<T>["updates"];
-    mergeChanges(changes: SchemaPersistResult<T>): void;
+    mergeChanges(changes: SchemaPersistResult<T>, sent: SchemaPersistChanges<T>["updates"]): void;
     clearChanges(): void;
     instance(entities: InferCreateType<T>[], changeTrackingType: ChangeTrackingType): Generator<InferType<T>, void, unknown>;
     getAndDestroyTags(): TagCollection;

@@ -278,7 +278,7 @@ describe("ChangeTracker dirty detection", () => {
         tracked.text = "changed";
         expect(changeTracker.hasChanges()).toBe(true);
 
-        changeTracker.mergeChanges({ updates: [tracked], adds: [], removes: [] } as any);
+        changeTracker.mergeChanges({ updates: [tracked], adds: [], removes: [] } as any, []);
 
         expect(changeTracker.hasChanges()).toBe(false);
     });

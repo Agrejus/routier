@@ -1,6 +1,6 @@
 # Known defects
 
-Status: 103 of 111 fixed (#74, #79, #102, #104 and #105 pending test run). Open: #77, #81, #100, #107, #108, #109, #110, #111.
+Status: 104 of 118 fixed (#74, #77, #79, #102, #104 and #105 pending test run). Open: #81, #100, #107 to #118.
 Date: 2026-12-25
 
 Defects 1–10 came from the functional test program. #11–#13 came from the stress program
@@ -1849,7 +1849,7 @@ detached. This runs before the adds are merged, so a remove and re-add of one ke
 save keeps the new row. Pinned by `datastore/src/change-tracking/removedEntity.test.ts` and the
 `deleted` state of the entity change tracking chart.
 
-## #77 — an edit made while a save is in flight is reverted and never saved — **OPEN**
+## #77 — an edit made while a save is in flight is reverted and never saved — **FIXED (pending test run)**
 
 With an asynchronous plugin, `entity.name = "v2"` between `saveChangesAsync()` and its
 completion is lost. `mergeChanges` merges the persisted row (still `v1`) back into the entity
@@ -1857,12 +1857,34 @@ and `markPersisted` clears its tracked changes. The entity reads `v1` again, `ha
 false, and no later save sends `v2`. A synchronous plugin hides it, because its save finishes
 before the caller's next statement.
 
-Pinned by `it.failing` in `datastore/src/change-tracking/editDuringSave.test.ts` and the
-`editedWhileSaving -SAVED-> dirty` paths of the entity change tracking chart.
+**Fix:** this covers proxy collections only.
+- `getAttachmentsChanges` records the value of each changed path it sends. The record is keyed
+  by the serialized entity it hands out, so a preview or a second save keeps its own record.
+  (The update info object cannot be the key: `stripPreviousValues` replaces it.)
+- `afterPersist` passes the save's updates to `mergeChanges`, which finds what each entity sent.
+- A path is pending when it now holds something other than what was sent, or changed after.
+- With no pending path, the merge is the same as before.
+- With pending paths, the persisted row is merged with each pending root set to its value now.
+  Arrays and nested objects keep their references.
+- Each pending path stays in `changes`. Its `original` is the stored value, so the entity stays
+  dirty, the next save sends it, and `previous` reports the stored value.
+- Subscribers get the stored row, not the unsaved edit.
+- The new helpers live in `datastore/src/change-tracking/editsDuringSave.ts`.
 
-Left open because the fix changes what a merge does. The tracker has to remember which values
-each save sent, then keep any change made since, with nested paths included. That deserves its
-own review.
+Left open as siblings: #112 to #118.
+
+Pinned by:
+- `datastore/src/change-tracking/editDuringSave.test.ts`: the former `it.failing` pair, now `it`.
+- The `editedWhileSaving -SAVED-> dirty` paths of the entity change tracking chart
+  (`ChangeTracker.chart.test.ts`), no longer marked as a known defect.
+- `editDuringSave.cases.test.ts`: the save lands, fails, is previewed mid-flight, or the row is
+  re-read; an edit set back to the sent value or the old value; another property; another
+  entity; a `markDirty()` entity edited in flight.
+- `editDuringSave.overlap.test.ts`: two saves landing in order, out of order, and with either
+  one failing.
+- `editDuringSave.nested.test.ts`: nested property, replaced object, array push and splice,
+  deleted optional property, an array reference taken before the save.
+- `editsDuringSave.test.ts`: the helpers on their own.
 
 ## #78 — a re-query that landed after unsubscribe still called back — **FIXED** (2026-12-11)
 
@@ -2541,6 +2563,69 @@ Not reachable through `FileSystemPlugin.destroy`, which waits for writes in flig
 the registry entry. The same wait-for-writes idea would work inside the collection.
 
 **Found by** reading, while fixing #74. Not confirmed by a run, and not pinned.
+
+## #112 — an `add()` made while a save is in flight is never saved — **OPEN** (2026-12-25)
+
+`afterPersist` calls `clearChanges()` after the merge. It clears every pending addition,
+including one added after the save took its changes, and marks its slot `discarded`. Only
+happens when the save in flight has changes for the same collection.
+
+**Found by** reading, while fixing #77. Pinned by `it.failing` in
+`datastore/src/change-tracking/editDuringSave.siblings.test.ts`.
+
+## #113 — a `remove()` made while a save is in flight is never saved — **OPEN** (2026-12-25)
+
+`mergeChanges` detaches every entity in `this.removals`, and `clearChanges()` then empties the
+list. A removal queued after the save took its changes is never sent. The row stays stored, and
+the store no longer tracks it.
+
+**Found by** reading, while fixing #77. Pinned by `it.failing` in
+`editDuringSave.siblings.test.ts`.
+
+## #114 — a `remove()` made while a save is in flight is reported to subscribers as removed — **OPEN** (2026-12-25)
+
+`mergeChanges` returns `this.removals` as the save's removals, and `afterPersist` sends them to
+subscribers. A removal queued after the save took its changes is reported although it was never
+sent. Same cause as #113.
+
+**Found by** reading, while fixing #77. Pinned by `it.failing` in
+`editDuringSave.siblings.test.ts`.
+
+## #115 — an immutable `update()` made while a save is in flight is never saved — **OPEN** (2026-12-25)
+
+`clearChanges()` calls `immutable.clear()`, which drops every pending update. That includes one
+made after the save took its changes. For a row the save sent, `mergeChanges` also adopts the
+sent value as the canonical row.
+
+**Found by** reading, while fixing #77. Pinned by `it.failing` in
+`editDuringSave.siblings.test.ts`.
+
+## #116 — a diff-tracked edit made while a save is in flight is overwritten — **OPEN** (2026-12-25)
+
+A diff collection has no tracked paths. `mergeChanges` merges the persisted row over the
+caller's object, and `refreshSnapshot` makes that the new baseline. The later edit is gone and
+the entity reads clean. The #77 fix does not cover it, because it needs the paths a save sent.
+
+**Found by** reading, while fixing #77. Pinned by `it.failing` in
+`editDuringSave.siblings.test.ts`.
+
+## #117 — an edit to a row whose `add()` is in flight is lost — **OPEN** (2026-12-25)
+
+For an add, `mergeChanges` merges the returned row into the entity and calls `markPersisted`.
+An edit made after the save took its changes is overwritten and dropped. The #77 fix covers
+updates only.
+
+**Found by** reading, while fixing #77. Pinned by `it.failing` in
+`editDuringSave.siblings.test.ts`.
+
+## #118 — a `markDirty()` call made while a save is in flight is dropped — **OPEN** (2026-12-25)
+
+`mergeChanges` sets `changeType` to `notModified` for every row the save sent. A `markDirty()`
+made after the save took its changes is dropped, so the entity is not sent again. An entity
+with pending edits stays dirty through #77's fix; one with only `markDirty()` does not.
+
+**Found by** reading, while fixing #77. Pinned by `it.failing` in
+`editDuringSave.siblings.test.ts`.
 
 ## Orientation for a new session
 

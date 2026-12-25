@@ -11,6 +11,7 @@ import { CallbackResult, Result } from "@routier/core/results";
 import { assertIsNotNull } from "@routier/core";
 import { applyPatch, ImmutableUpdates, UpdateRecipe } from "./ImmutableUpdates";
 import { clearRemovedValues } from "./clearRemovedValues";
+import { keepPendingEdits, pendingPaths, rootOf, SentPaths, sentPathsOf, withCurrentRoots } from "./editsDuringSave";
 
 
 /**
@@ -149,6 +150,8 @@ export class ChangeTracker<TEntity extends {}> {
      * caller had every reason to think was gone.
      */
     private unsavedSlots: UnsavedRow<TEntity>[] = [];
+
+    private readonly sentEdits = new WeakMap<object, { key: IdType; paths: SentPaths }>();
 
     /**
      * Set when the collection was declared with `.softDelete()`. Null means a removal really
@@ -324,7 +327,7 @@ export class ChangeTracker<TEntity extends {}> {
         return this._tagCollection;
     }
 
-    mergeChanges(changes: SchemaPersistResult<TEntity>) {
+    mergeChanges(changes: SchemaPersistResult<TEntity>, sent: readonly EntityUpdateInfo<TEntity>[]) {
         const { updates, adds } = changes;
         const result: {
             updates: InferType<TEntity>[],
@@ -335,47 +338,31 @@ export class ChangeTracker<TEntity extends {}> {
             adds: new Array(adds.length),
             removals: this.removals,
         }
+        const sentByKey = this.sentPathsByKey(sent);
 
         for (let i = 0, length = updates.length; i < length; i++) {
             const update = updates[i];
             const id = this.schema.getId(update);
             const found = this.canonicalAttachments.get(id);
-            // Optimized: cache found.doc since it's accessed twice (line 83 and 84)
             const foundDoc = found.doc;
-
-            // Plugin responses are wire-shaped (e.g. sqlite returns dates as strings);
-            // deserialize before merging so wire values never leak into tracked entities
             const deserializedUpdate = this.schema.deserialize(update);
 
-            // A row changed through `update()` gets its persisted value ADOPTED as the new
-            // canonical rather than merged into the old one. Two reasons, and the second is
-            // fatal without this: merging is pointless when the new value is already
-            // complete, and on an immutable collection the old canonical is frozen, so
-            // writing into it throws.
             if (this.immutable.has(id)) {
                 this.attach(id, deserializedUpdate as InferType<TEntity>, "notModified");
                 result.updates[i] = this.schema.clone(deserializedUpdate as InferType<TEntity>);
                 continue;
             }
 
-            // Let's only map Ids and identities
             const tracking = ChangeTracker.trackingOf(found);
             const target = (tracking?.raw ?? foundDoc) as InferType<TEntity>;
+            const sentPaths = sentByKey.get(id);
+            const pending = sentPaths == null || tracking == null ? [] : pendingPaths(target, sentPaths, tracking.changes);
 
-            this.schema.merge(target, deserializedUpdate); // merge needs to map children appropriately
-            result.updates[i] = this.schema.clone(target);
+            result.updates[i] = pending.length === 0
+                ? this.mergePersisted(target, deserializedUpdate)
+                : this.mergeKeepingEdits(target, deserializedUpdate, tracking, pending);
 
-            // The persisted state is the new baseline for diff tracking.
             this.refreshSnapshot(found);
-
-            // The update is now persisted, so the entity is no longer dirty. Without this
-            // the proxy's accumulated `changes`/`original` survive the save and
-            // `getAttachmentsChanges` keeps reporting the entity as `propertiesChanged`
-            // on every subsequent save, forever: update counts climb save over save,
-            // `previewChanges` never reaches zero pending, and — worst — an entity that
-            // was updated and then removed gets its stale update replayed after the
-            // removal, reinserting the row.
-            markPersisted(target);
             found.changeType = "notModified";
         }
 
@@ -429,6 +416,44 @@ Plugin Document: ${JSON.stringify(add, null, 2)}`
         this.settleRemovedAttachments();
 
         return result;
+    }
+
+    private sentPathsByKey(sent: readonly EntityUpdateInfo<TEntity>[]) {
+        const byKey = new Map<IdType, SentPaths>();
+
+        for (const info of sent) {
+            const record = this.sentEdits.get(info.entity);
+
+            if (record != null) {
+                byKey.set(record.key, record.paths);
+            }
+        }
+
+        return byKey;
+    }
+
+    private mergePersisted(target: InferType<TEntity>, update: InferType<TEntity>) {
+        this.schema.merge(target, update);
+        const merged = this.schema.clone(target);
+        markPersisted(target);
+
+        return merged;
+    }
+
+    private mergeKeepingEdits(
+        target: InferType<TEntity>,
+        update: InferType<TEntity>,
+        tracking: NonNullable<ChangeTrackedEntity<{}>["__tracking__"]>,
+        pending: readonly string[]
+    ) {
+        const current = this.schema.clone(target);
+        const persisted = this.schema.clone(target);
+
+        this.schema.merge(persisted, update);
+        this.schema.merge(target, withCurrentRoots(update, current, pending, root => this.rootsByName.has(root)));
+        keepPendingEdits(tracking, target, persisted, pending);
+
+        return this.schema.clone(persisted);
     }
 
     private settleRemovedAttachments() {
@@ -504,10 +529,11 @@ Plugin Document: ${JSON.stringify(add, null, 2)}`
             }
 
             const serializedEntity = this.schema.preprocess(rawDoc as InferCreateType<TEntity>);
-            // A hash comparison says THAT the entity changed, not WHICH properties did, so
-            // a diff-tracked change ships an empty delta — the convention every plugin
-            // already implements as "no tracked change list: write the whole entity"
-            // (see the empty-delta fallback in the SQL builders).
+
+            if (snapshotDirty === false) {
+                this.sentEdits.set(serializedEntity, { key: canonicalAttachment.key, paths: sentPathsOf(rawDoc, tracking?.changes ?? {}) });
+            }
+
             const delta = snapshotDirty || tracking == null
                 ? ({} as InferType<TEntity>)
                 : this.serializeDelta(serializedEntity, tracking.changes);
@@ -691,9 +717,7 @@ Plugin Document: ${JSON.stringify(add, null, 2)}`
         const keys = Object.keys(patch);
 
         for (let i = 0, length = keys.length; i < length; i++) {
-            const key = keys[i];
-            const dot = key.indexOf(".");
-            const rootKey = dot === -1 ? key : key.slice(0, dot);
+            const rootKey = rootOf(keys[i]);
             const property = this.rootsByName.get(rootKey) ?? this.rootsByResolvedName.get(rootKey);
 
             if (property == null) {

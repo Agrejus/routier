@@ -221,11 +221,8 @@ export abstract class CollectionBase<TEntity extends {}, TStore = unknown> imple
 
             assertIsNotNull(resolvedChanges, "Could not find resolved changes during afterPersist operation");
 
-            // Merge changes will unpause any change tracking that was paused previously
-            // We should be more declarative about this 
-            const { updates, adds, removals } = this.dependencies.changeTracker.mergeChanges(resolvedChanges);
+            const { updates, adds, removals } = this.dependencies.changeTracker.mergeChanges(resolvedChanges, changes.updates);
 
-            // clear after we merge changes
             this.dependencies.changeTracker.clearChanges();
 
             // Only create and send if there are actual changes

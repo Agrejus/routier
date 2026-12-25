@@ -92,7 +92,7 @@ stateDiagram-v2
 One entity in a proxy collection, from `add()` through `saveChanges()` and removal.
 
 - A failed save keeps every pending change, so the next save sends it again.
-- `editedWhileSaving` means you changed the entity while a save was out. Known defect #77: that edit is lost when the save finishes.
+- `editedWhileSaving` means you changed the entity while a save was out. When the save finishes, the entity keeps your edit and stays dirty. The next save sends it.
 - Once a removal is saved, the entity is no longer tracked. Editing the old reference changes nothing in the database.
 
 ```mermaid
