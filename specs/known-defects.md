@@ -1,6 +1,6 @@
 # Known defects
 
-Status: 98 of 106 fixed. Open: #74, #77, #79, #81, #100, #102, #104, #105.
+Status: 99 of 107 fixed (#105 pending test run). Open: #74, #77, #79, #81, #100, #102, #104, #107.
 Date: 2026-12-12
 
 Defects 1–10 came from the functional test program. #11–#13 came from the stress program
@@ -2400,7 +2400,7 @@ schema that uses it fails at compile.
 like any other, or `identity()` could be removed from `SchemaObject`. Pinned by an `it.failing`
 test in `core/src/codegen/handlers/enrichment/EnrichmentObjectIdentityHandler.test.ts`.
 
-## #105 — an optional literal property loses its allowed values — **OPEN** (2026-12-12)
+## #105 — an optional literal property loses its allowed values — **FIXED (pending test run)** (2026-12-12)
 
 `s.number(1, 2).optional()` and `s.string("a", "b").optional()` drop their literals. The
 `SchemaBase` constructor copies other settings from the schema it wraps, but not `literals`. The
@@ -2410,9 +2410,17 @@ rebuilt from that JSON accepts any value.
 **Found by** mutation testing of `standardJsonSchema.ts` (codegen area): the literals test only
 passed with the value marked required.
 
-**Why open:** a plain copy of `literals` in `SchemaBase` would also reach `SchemaArray`, which
-passes its item schema as `entity`, so an array would take on its items' literals. The fix needs
-the wrapping modifiers to copy `literals` without the array path doing the same.
+**Fix:**
+- `SchemaBase` now takes the `literals` argument, else the wrapped schema's literals, else none.
+- `SchemaArray` always passes its own literals (none by default). An array no longer inherits from
+  the item schema it wraps. The item literals stay on `innerSchema`.
+- A nullable property with literals now lists `null` in its JSON Schema `enum`, for every target.
+  Without this, the enum would reject `null` once the literals came through.
+- Rebuilding a schema from JSON drops `null` from the enum before it makes the literals.
+
+Pinned by `core/src/schema/literalModifiers.test.ts`: literals through each modifier, arrays that
+never take item literals, the JSON Schema enum (with `null` for a nullable literal) and the round
+trip back from JSON.
 
 ## #106 — a processor that caught its own callback's error hung the caller — **FIXED** (2026-12-12)
 
@@ -2426,6 +2434,15 @@ survived as `true`. **Fix:** the callback now reports `done` and returns in both
 reported error never throws into the processor. Pinned by "reports an error once when the
 processor swallows what its callback throws" in `TrampolinePipeline.test.ts` and the unit version
 in `TrampolinePipeline.work.test.ts`.
+
+## #107 — a foreign key is lost when another modifier is added after it — **OPEN** (2026-12-25)
+
+`SchemaForeignKey` sets `foreignKeyDefinition`, and it offers `identity()`, `default()`, `from()`
+and `tag()`. Each of these wraps it in a new schema, and the `SchemaBase` constructor does not copy
+`foreignKeyDefinition`. So `s.string().foreignKey(other, "id").default("x")` likely ends with no
+foreign key on the property.
+
+**Found by** reading `SchemaBase` while fixing #105. Not confirmed by a run. Not pinned yet.
 
 ## Orientation for a new session
 

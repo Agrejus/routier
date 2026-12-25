@@ -17,7 +17,7 @@ export class SchemaArray<T extends any, TModifiers extends SchemaModifiers> exte
     private _schemaArray = true;
 
     constructor(entity?: SchemaBase<T[], TModifiers>, literals?: T[][]) {
-        super(entity, literals);
+        super(entity, literals ?? []);
         this.innerSchema = entity;
     }
 
