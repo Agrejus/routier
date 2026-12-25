@@ -5,26 +5,29 @@ import { KnownKeyAdditions } from "./additions/KnownKeyAdditions";
 import { IAdditions } from "./additions/types";
 import { UnknownKeyAdditions } from "./additions/UnknownKeyAdditions";
 import { EntityChangeType, EntityUpdateInfo } from "@routier/core/plugins";
-import { SchemaPersistResult, TagCollection } from "@routier/core/collections";
+import { SchemaPersistChanges, SchemaPersistResult, TagCollection } from "@routier/core/collections";
 import { GenericFunction } from "@routier/core/types";
 import { CallbackResult, Result } from "@routier/core/results";
 import { assertIsNotNull } from "@routier/core";
-import { applyPatch, ImmutableUpdates, UpdateRecipe } from "./ImmutableUpdates";
+import { applyPatch, ImmutableUpdates, PendingUpdate, UpdateRecipe } from "./ImmutableUpdates";
 import { clearRemovedValues } from "./clearRemovedValues";
-import { keepPendingEdits, pendingPaths, rootOf, SentPaths, sentPathsOf, withCurrentRoots } from "./editsDuringSave";
+import { keepPendingEdits, pendingPaths, rootOf, sameValue, SentPaths, sentPathsOf, valueAtKey, withCurrentRoots } from "./editsDuringSave";
+import { partitionSent, settleUnsavedRows, UnsavedRow } from "./settledChanges";
 
+const noSentPaths: SentPaths = new Map();
 
-/**
- * Marks a tracked entity clean after its changes have been persisted.
- *
- * The accumulated edits are dropped in place rather than by replacing `__tracking__`:
- * the change-tracking proxy's `set` trap ignores writes to `__tracking__` itself (see
- * `createChangeTracker` in core/src/schema/SchemaDefinition.ts), so assigning a fresh
- * object through the proxy would silently do nothing. `isPaused` is left alone — whether
- * tracking is paused is a property of the current operation, not of the save.
- */
+function trackingOfEntity(entity: {}) {
+    return (entity as unknown as ChangeTrackedEntity<{}>).__tracking__;
+}
+
+function isEditedSince(entity: {}, sent: SentPaths) {
+    const tracking = trackingOfEntity(entity);
+
+    return tracking?.isDirty === true && pendingPaths(tracking.raw ?? entity, sent, tracking.changes).length > 0;
+}
+
 function markPersisted(entity: {}) {
-    const tracking = (entity as unknown as ChangeTrackedEntity<{}>).__tracking__;
+    const tracking = trackingOfEntity(entity);
 
     if (tracking == null) {
         return;
@@ -76,21 +79,19 @@ type Attachment<TEntity extends {}> = {
      * entity, held for as long as it is attached. Proxy and immutable pay nothing here.
      */
     snapshot?: InferType<TEntity>;
+    marks?: number;
 };
 
-/**
- * A row added through `add()`, tracked by object reference rather than by id.
- *
- * `state` is what a caller's reference means at the moment it is used again:
- *  - `pending` — still an unsaved addition; a patch rewrites it in place of an INSERT.
- *  - `saved` — persisted; `current` now carries the assigned identity, so a patch becomes
- *    an ordinary update against the attachment.
- *  - `discarded` — its save failed, or the changes were cleared. Patching it must not
- *    resurrect the row, so it falls through to the "not attached" error.
- */
-type UnsavedRow<TEntity extends {}> = {
-    current: InferCreateType<TEntity>;
-    state: "pending" | "saved" | "discarded";
+type SentUpdate<TEntity extends {}> = {
+    key: IdType;
+    paths: SentPaths;
+    snapshot: { hash: string; entity: InferType<TEntity> } | undefined;
+    marks: number | undefined;
+};
+
+type SentAdditions<TEntity extends {}> = {
+    entities: readonly InferCreateType<TEntity>[];
+    paths: ReadonlyMap<InferCreateType<TEntity>, SentPaths>;
 };
 
 const PLAIN_PRIMITIVE_TYPES = new Set<SchemaTypes>([SchemaTypes.String, SchemaTypes.Number, SchemaTypes.Boolean]);
@@ -142,16 +143,19 @@ export class ChangeTracker<TEntity extends {}> {
      * identity. Without that hop a reference taken before the save could never be resolved
      * again, because it has no id and never will.
      */
-    private readonly unsavedRows = new WeakMap<object, UnsavedRow<TEntity>>();
+    private readonly unsavedRows = new WeakMap<object, UnsavedRow<InferCreateType<TEntity>>>();
     /**
      * The slots created since the last save, so they can be invalidated when their pending
      * additions are dropped. A WeakMap cannot be enumerated, and a stale slot is not merely
      * useless: patching one would put its row back into `additions` and insert a row the
      * caller had every reason to think was gone.
      */
-    private unsavedSlots: UnsavedRow<TEntity>[] = [];
+    private unsavedSlots: UnsavedRow<InferCreateType<TEntity>>[] = [];
 
-    private readonly sentEdits = new WeakMap<object, { key: IdType; paths: SentPaths }>();
+    private readonly sentEdits = new WeakMap<object, SentUpdate<TEntity>>();
+    private readonly sentAdditions = new WeakMap<object, SentAdditions<TEntity>>();
+    private readonly sentRemovals = new WeakMap<object, readonly InferType<TEntity>[]>();
+    private readonly sentImmutableUpdates = new WeakMap<object, { key: IdType; update: PendingUpdate<TEntity> }>();
 
     /**
      * Set when the collection was declared with `.softDelete()`. Null means a removal really
@@ -242,8 +246,17 @@ export class ChangeTracker<TEntity extends {}> {
 
     /** True when a diff-tracked attachment's content no longer matches its baseline. */
     private isSnapshotDirty(attachment: Attachment<TEntity>) {
-        return attachment.snapshotHash != null
-            && this.contentHash(attachment.doc) !== attachment.snapshotHash;
+        return this.dirtySnapshotHash(attachment) !== undefined;
+    }
+
+    private dirtySnapshotHash(attachment: Attachment<TEntity>) {
+        if (attachment.snapshotHash == null) {
+            return undefined;
+        }
+
+        const hash = this.contentHash(attachment.doc);
+
+        return hash === attachment.snapshotHash ? undefined : hash;
     }
 
     private persistedStateOf(entity: InferType<TEntity>) {
@@ -327,8 +340,10 @@ export class ChangeTracker<TEntity extends {}> {
         return this._tagCollection;
     }
 
-    mergeChanges(changes: SchemaPersistResult<TEntity>, sent: readonly EntityUpdateInfo<TEntity>[]) {
+    mergeChanges(changes: SchemaPersistResult<TEntity>, sent: SchemaPersistChanges<TEntity>) {
         const { updates, adds } = changes;
+        const sentAdditions = this.sentAdditions.get(sent.adds);
+        const { settled: removals, remaining } = partitionSent(this.removals, this.sentRemovals.get(sent.removes) ?? []);
         const result: {
             updates: InferType<TEntity>[],
             adds: InferType<TEntity>[],
@@ -336,9 +351,9 @@ export class ChangeTracker<TEntity extends {}> {
         } = {
             updates: new Array(updates.length),
             adds: new Array(adds.length),
-            removals: this.removals,
+            removals,
         }
-        const sentByKey = this.sentPathsByKey(sent);
+        const sentByKey = this.sentUpdatesByKey(sent.updates);
 
         for (let i = 0, length = updates.length; i < length; i++) {
             const update = updates[i];
@@ -353,20 +368,19 @@ export class ChangeTracker<TEntity extends {}> {
                 continue;
             }
 
-            const tracking = ChangeTracker.trackingOf(found);
-            const target = (tracking?.raw ?? foundDoc) as InferType<TEntity>;
-            const sentPaths = sentByKey.get(id);
-            const pending = sentPaths == null || tracking == null ? [] : pendingPaths(target, sentPaths, tracking.changes);
+            const sentUpdate = sentByKey.get(id);
+            const edited = sentUpdate?.snapshot == null ? [] : this.rootsEditedSince(foundDoc, sentUpdate.snapshot);
 
-            result.updates[i] = pending.length === 0
-                ? this.mergePersisted(target, deserializedUpdate)
-                : this.mergeKeepingEdits(target, deserializedUpdate, tracking, pending);
+            result.updates[i] = edited.length === 0
+                ? this.mergeTracked(found, deserializedUpdate, sentUpdate)
+                : this.mergeKeepingSnapshotEdits(found, deserializedUpdate, edited);
 
-            this.refreshSnapshot(found);
-            found.changeType = "notModified";
+            if (sentUpdate == null || found.marks === sentUpdate.marks) {
+                found.changeType = "notModified";
+            }
         }
 
-        this.detach(this.removals);
+        this.detach(removals);
 
         for (let i = 0, length = adds.length; i < length; i++) {
             const add = adds[i];
@@ -389,17 +403,21 @@ Canonical Documents: ${JSON.stringify([...this.canonicalAttachments.entries()], 
 Plugin Document: ${JSON.stringify(add, null, 2)}`
             });
 
-            // Let's only map Ids and identities
-            this.schema.merge(found, deserializedAdd); // merge needs to map children appropriately
-            markPersisted(found);
-
-            result.adds[i] = this.schema.clone(found as InferType<TEntity>);
-
             const id = this.schema.getId(add);
+            const sentPaths = sentAdditions?.paths.get(found) ?? noSentPaths;
+            const edited = isEditedSince(found, sentPaths);
 
-            // Set here, if we never save we should never attach
-            // notModified: it was just added, so there is nothing pending for it.
+            if (edited === false) {
+                this.schema.merge(found, deserializedAdd);
+                markPersisted(found);
+                result.adds[i] = this.schema.clone(found as InferType<TEntity>);
+            }
+
             this.attach(id, found as InferType<TEntity>, "notModified");
+
+            if (edited) {
+                result.adds[i] = this.mergeTracked(this.canonicalAttachments.get(id), deserializedAdd, { key: id, paths: sentPaths, snapshot: undefined, marks: undefined });
+            }
 
             // `found` is the generation the merge just gave the assigned identity to, so it
             // is the only one a later `update()` can resolve by id. Point the slot at it and
@@ -413,23 +431,94 @@ Plugin Document: ${JSON.stringify(add, null, 2)}`
             }
         }
 
-        this.settleRemovedAttachments();
+        this.settleRemovedAttachments(removals);
+        this.removals = remaining;
+        this.settleAdditions(sent.adds);
+        this.settleImmutableUpdates(sent.updates);
 
         return result;
     }
 
-    private sentPathsByKey(sent: readonly EntityUpdateInfo<TEntity>[]) {
-        const byKey = new Map<IdType, SentPaths>();
+    private settleImmutableUpdates(sentUpdates: readonly EntityUpdateInfo<TEntity>[]) {
+        if (this.immutable.size === 0) {
+            return;
+        }
+
+        for (const info of sentUpdates) {
+            const record = this.sentImmutableUpdates.get(info.entity);
+
+            if (record != null) {
+                this.immutable.settle(record.key, record.update, id => this.canonicalAttachments.get(id)?.doc);
+            }
+        }
+    }
+
+    private settleAdditions(sentAdds: readonly InferCreateType<TEntity>[]) {
+        const kept = this.additions.size === 0 ? [] : partitionSent(this.additions.values(), this.sentAdditions.get(sentAdds)?.entities ?? []).remaining;
+
+        if (kept.length !== this.additions.size) {
+            this.additions.clear();
+
+            for (const entity of kept) {
+                this.additions.set(entity);
+            }
+        }
+
+        this.unsavedSlots = settleUnsavedRows(this.unsavedSlots, new Set(kept));
+    }
+
+    private sentUpdatesByKey(sent: readonly EntityUpdateInfo<TEntity>[]) {
+        const byKey = new Map<IdType, SentUpdate<TEntity>>();
 
         for (const info of sent) {
             const record = this.sentEdits.get(info.entity);
 
             if (record != null) {
-                byKey.set(record.key, record.paths);
+                byKey.set(record.key, record);
             }
         }
 
         return byKey;
+    }
+
+    private mergeTracked(found: Attachment<TEntity>, update: InferType<TEntity>, sentUpdate: SentUpdate<TEntity> | undefined) {
+        const tracking = ChangeTracker.trackingOf(found);
+        const target = (tracking?.raw ?? found.doc) as InferType<TEntity>;
+        const pending = sentUpdate == null || tracking == null ? [] : pendingPaths(target, sentUpdate.paths, tracking.changes);
+        const merged = pending.length === 0
+            ? this.mergePersisted(target, update)
+            : this.mergeKeepingEdits(target, update, tracking, pending);
+
+        this.refreshSnapshot(found);
+
+        return merged;
+    }
+
+    private rootsEditedSince(doc: InferType<TEntity>, sent: { hash: string; entity: InferType<TEntity> }) {
+        if (this.contentHash(doc) === sent.hash) {
+            return [];
+        }
+
+        const current = this.schema.preprocess(doc);
+
+        return this.rootProperties
+            .filter(property => sameValue(valueAtKey(current, property.getResolvedName()), valueAtKey(sent.entity, property.getResolvedName())) === false)
+            .map(property => property.name);
+    }
+
+    private mergeKeepingSnapshotEdits(found: Attachment<TEntity>, update: InferType<TEntity>, edited: readonly string[]) {
+        const current = this.schema.clone(found.doc);
+        const persisted = this.schema.clone(found.doc);
+
+        this.schema.merge(persisted, update);
+        this.schema.merge(found.doc, withCurrentRoots(update, current, edited, root => this.rootsByName.has(root)));
+        found.snapshotHash = this.contentHash(persisted);
+
+        if (found.snapshot != null) {
+            found.snapshot = this.schema.clone(persisted);
+        }
+
+        return this.schema.clone(persisted);
     }
 
     private mergePersisted(target: InferType<TEntity>, update: InferType<TEntity>) {
@@ -456,8 +545,8 @@ Plugin Document: ${JSON.stringify(add, null, 2)}`
         return this.schema.clone(persisted);
     }
 
-    private settleRemovedAttachments() {
-        for (const removed of this.removals) {
+    private settleRemovedAttachments(removals: readonly InferType<TEntity>[]) {
+        for (const removed of removals) {
             const found = this.canonicalAttachments.get(this.schema.getId(removed));
 
             if (found != null) {
@@ -472,6 +561,8 @@ Plugin Document: ${JSON.stringify(add, null, 2)}`
         for (let i = 0, length = this.removals.length; i < length; i++) {
             entities[i] = this.schema.prepare(this.persistedStateOf(this.removals[i]));
         }
+
+        this.sentRemovals.set(entities, this.removals.slice());
 
         return entities;
     }
@@ -508,7 +599,8 @@ Plugin Document: ${JSON.stringify(add, null, 2)}`
 
             // Diff tracking: the caller mutated the canonical instance directly, so the
             // only evidence is the content hash diverging from the attach-time baseline.
-            const snapshotDirty = changeType === "notModified" && this.isSnapshotDirty(canonicalAttachment);
+            const dirtyHash = changeType === "notModified" ? this.dirtySnapshotHash(canonicalAttachment) : undefined;
+            const snapshotDirty = dirtyHash !== undefined;
 
             if (snapshotDirty) {
                 changeType = "propertiesChanged";
@@ -530,9 +622,12 @@ Plugin Document: ${JSON.stringify(add, null, 2)}`
 
             const serializedEntity = this.schema.preprocess(rawDoc as InferCreateType<TEntity>);
 
-            if (snapshotDirty === false) {
-                this.sentEdits.set(serializedEntity, { key: canonicalAttachment.key, paths: sentPathsOf(rawDoc, tracking?.changes ?? {}) });
-            }
+            this.sentEdits.set(serializedEntity, {
+                key: canonicalAttachment.key,
+                paths: sentPathsOf(rawDoc, tracking?.changes ?? {}),
+                snapshot: dirtyHash === undefined ? undefined : { hash: dirtyHash, entity: serializedEntity },
+                marks: canonicalAttachment.marks,
+            });
 
             const delta = snapshotDirty || tracking == null
                 ? ({} as InferType<TEntity>)
@@ -583,14 +678,13 @@ Plugin Document: ${JSON.stringify(add, null, 2)}`
             }
         }
 
-        for (const [, update] of this.immutable.entries()) {
-            const serializedEntity = this.schema.preprocess(update.current as InferCreateType<TEntity>);
+        for (const [key, update] of this.immutable.entries()) {
+            const serializedEntity = this.schema.preprocess(update.current);
+            this.sentImmutableUpdates.set(serializedEntity, { key, update });
             changes.push({
                 entity: serializedEntity,
                 delta: this.serializeDelta(serializedEntity, update.patch),
                 changeType: "propertiesChanged",
-                // `original` is already the whole entity as it was — the one mode that needs no
-                // reconstruction at all.
                 previous: this.serializePrevious(update.original, update.patch),
             });
         }
@@ -760,7 +854,7 @@ Plugin Document: ${JSON.stringify(add, null, 2)}`
 
     /** Registers the first generation of an added row. */
     private trackUnsaved(entity: InferCreateType<TEntity>) {
-        const slot: UnsavedRow<TEntity> = { current: entity, state: "pending" };
+        const slot: UnsavedRow<InferCreateType<TEntity>> = { current: entity, state: "pending" };
 
         this.unsavedRows.set(entity as object, slot);
         this.unsavedSlots.push(slot);
@@ -779,7 +873,7 @@ Plugin Document: ${JSON.stringify(add, null, 2)}`
      * has to write the database's assigned identity back into the entity it just persisted.
      * Reads are frozen; a row you are still composing is not.
      */
-    private updateUnsaved(slot: UnsavedRow<TEntity>, recipe: UpdateRecipe<TEntity>) {
+    private updateUnsaved(slot: UnsavedRow<InferCreateType<TEntity>>, recipe: UpdateRecipe<TEntity>) {
         const base = slot.current;
 
         const next = typeof recipe === "function"
@@ -816,6 +910,7 @@ Plugin Document: ${JSON.stringify(add, null, 2)}`
             const existing = this.canonicalAttachments.get(key);
 
             existing.changeType = "markedDirty";
+            existing.marks = (existing.marks ?? 0) + 1;
         }
     }
 
@@ -1150,16 +1245,20 @@ Plugin Document: ${JSON.stringify(add, null, 2)}`
         this.additions.reindex();
 
         const result: InferCreateType<TEntity>[] = new Array(size);
-        let index = 0;
+        const sent = this.additions.values();
+        const paths = new Map<InferCreateType<TEntity>, SentPaths>();
 
-        // prepare the items for saving,
-        // this will remove any change tracking.  We do
-        // not want to send any change tracked items to the plugin
-        // because then they will need to worry about lifecycle management
-        // Need to make sure we run any serialization changes as well
-        for (const item of this.additions.values()) {
-            result[index++] = this.schema.preprocess(item) as InferCreateType<TEntity>;
+        for (let index = 0; index < sent.length; index++) {
+            const entity = sent[index];
+            const tracking = trackingOfEntity(entity);
+            result[index] = this.schema.preprocess(entity) as InferCreateType<TEntity>;
+
+            if (tracking?.isDirty === true) {
+                paths.set(entity, sentPathsOf(tracking.raw ?? entity, tracking.changes));
+            }
         }
+
+        this.sentAdditions.set(result, { entities: sent, paths });
 
         return result;
     }
@@ -1167,23 +1266,7 @@ Plugin Document: ${JSON.stringify(add, null, 2)}`
     clearChanges() {
         this.additions.clear();
         this.removals = [];
-
-        // Whatever is still pending here never made it to the database — either the save
-        // failed or the changes were dropped. Its slot has to stop accepting patches, or the
-        // next `update()` through a reference to it would re-enter it into `additions`.
-        // Slots the merge already flipped to "saved" are left alone: those rows exist.
-        const unsavedSlots = this.unsavedSlots;
-
-        for (let i = 0, length = unsavedSlots.length; i < length; i++) {
-            const slot = unsavedSlots[i];
-            if (slot.state === "pending") {
-                slot.state = "discarded";
-            }
-        }
-
-        this.unsavedSlots = [];
-        // Pending patches are discarded here rather than per-entity. There is no dirty flag
-        // to reset, which is the whole reason defect #11 cannot recur on this path.
+        this.unsavedSlots = settleUnsavedRows(this.unsavedSlots, new Set());
         this.immutable.clear();
     }
 }   

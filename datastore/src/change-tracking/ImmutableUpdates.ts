@@ -1,4 +1,5 @@
 import { CompiledSchema, IdType, InferType } from "@routier/core/schema";
+import { sameValue, valueAtKey } from "./editsDuringSave";
 
 /**
  * Pending updates expressed as patches against immutable snapshots.
@@ -111,6 +112,24 @@ export class ImmutableUpdates<TEntity extends {}> {
 
     forget(id: IdType) {
         this.pending.delete(id);
+    }
+
+    settle(id: IdType, sent: PendingUpdate<TEntity>, resolveAttached: (id: IdType) => InferType<TEntity> | undefined) {
+        const latest = this.pending.get(id);
+
+        this.pending.delete(id);
+
+        if (latest == null || latest === sent) {
+            return;
+        }
+
+        const since = Object.entries(diff(sent.current, latest.current))
+            .filter(([key]) => sameValue(valueAtKey(sent.current, key), valueAtKey(latest.current, key)) === false);
+        const attached = resolveAttached(id);
+
+        if (attached != null && since.length > 0) {
+            this.update(attached, Object.fromEntries(since), resolveAttached);
+        }
     }
 
     /** The current value of a row, or undefined when nothing is pending for it. */

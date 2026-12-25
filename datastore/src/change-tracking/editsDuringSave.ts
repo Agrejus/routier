@@ -12,6 +12,8 @@ export const rootOf = (path: string) => {
     return dot === -1 ? path : path.slice(0, dot);
 };
 
+export const valueAtKey = (root: object, key: string): PathValue => Reflect.get(root, key);
+
 export const valueAtPath = (root: object, path: string): PathValue => {
     let cursor: PathValue = root;
 
@@ -24,6 +26,31 @@ export const valueAtPath = (root: object, path: string): PathValue => {
     }
 
     return cursor;
+};
+
+const timeOf = (value: object) => value instanceof Date ? value.getTime() : undefined;
+
+export const sameValue = (left: PathValue, right: PathValue): boolean => {
+    if (Object.is(left, right)) {
+        return true;
+    }
+
+    if (typeof left !== "object" || typeof right !== "object" || left === null || right === null) {
+        return false;
+    }
+
+    if (left instanceof Date || right instanceof Date) {
+        return timeOf(left) === timeOf(right);
+    }
+
+    if (Array.isArray(left) !== Array.isArray(right)) {
+        return false;
+    }
+
+    const keys = Object.keys(left);
+
+    return keys.length === Object.keys(right).length
+        && keys.every(key => Object.hasOwn(right, key) && sameValue(Reflect.get(left, key), Reflect.get(right, key)));
 };
 
 export const sentPathsOf = (raw: object, changes: object): SentPaths =>

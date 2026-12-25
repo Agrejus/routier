@@ -159,3 +159,19 @@ export const seededImmutable = async () => {
 export const storedRows = async (reader: HeldItemStore) => reader.items.toArrayAsync();
 
 export const storedNames = async (reader: HeldItemStore) => (await storedRows(reader)).map(row => row.name);
+
+export const storedIds = async (reader: HeldItemStore) => (await storedRows(reader)).map(row => row.id).sort();
+
+export const seededPair = async () => {
+    const opened = await seededProxy();
+    const other = firstItem(await opened.store.items.addAsync(seedRow('b')));
+    await saved(opened.plugin, opened.store);
+
+    return { ...opened, other };
+};
+
+export const pendingCounts = async (store: DataStore) => {
+    const changes = (await store.previewChangesAsync()).get(heldItemSchema.id);
+
+    return { adds: changes?.adds.length ?? 0, updates: changes?.updates.length ?? 0, removes: changes?.removes.length ?? 0 };
+};
