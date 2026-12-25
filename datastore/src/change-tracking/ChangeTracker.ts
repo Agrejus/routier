@@ -79,12 +79,14 @@ type Attachment<TEntity extends {}> = {
      * entity, held for as long as it is attached. Proxy and immutable pay nothing here.
      */
     snapshot?: InferType<TEntity>;
+    marks?: number;
 };
 
 type SentUpdate<TEntity extends {}> = {
     key: IdType;
     paths: SentPaths;
     snapshot: { hash: string; entity: InferType<TEntity> } | undefined;
+    marks: number | undefined;
 };
 
 type SentAdditions<TEntity extends {}> = {
@@ -373,7 +375,9 @@ export class ChangeTracker<TEntity extends {}> {
                 ? this.mergeTracked(found, deserializedUpdate, sentUpdate)
                 : this.mergeKeepingSnapshotEdits(found, deserializedUpdate, edited);
 
-            found.changeType = "notModified";
+            if (sentUpdate == null || found.marks === sentUpdate.marks) {
+                found.changeType = "notModified";
+            }
         }
 
         this.detach(removals);
@@ -412,7 +416,7 @@ Plugin Document: ${JSON.stringify(add, null, 2)}`
             this.attach(id, found as InferType<TEntity>, "notModified");
 
             if (edited) {
-                result.adds[i] = this.mergeTracked(this.canonicalAttachments.get(id), deserializedAdd, { key: id, paths: sentPaths, snapshot: undefined });
+                result.adds[i] = this.mergeTracked(this.canonicalAttachments.get(id), deserializedAdd, { key: id, paths: sentPaths, snapshot: undefined, marks: undefined });
             }
 
             // `found` is the generation the merge just gave the assigned identity to, so it
@@ -622,6 +626,7 @@ Plugin Document: ${JSON.stringify(add, null, 2)}`
                 key: canonicalAttachment.key,
                 paths: sentPathsOf(rawDoc, tracking?.changes ?? {}),
                 snapshot: dirtyHash === undefined ? undefined : { hash: dirtyHash, entity: serializedEntity },
+                marks: canonicalAttachment.marks,
             });
 
             const delta = snapshotDirty || tracking == null
@@ -905,6 +910,7 @@ Plugin Document: ${JSON.stringify(add, null, 2)}`
             const existing = this.canonicalAttachments.get(key);
 
             existing.changeType = "markedDirty";
+            existing.marks = (existing.marks ?? 0) + 1;
         }
     }
 

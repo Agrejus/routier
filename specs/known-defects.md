@@ -1871,7 +1871,7 @@ before the caller's next statement.
 - Subscribers get the stored row, not the unsaved edit.
 - The new helpers live in `datastore/src/change-tracking/editsDuringSave.ts`.
 
-Left open as siblings: #112 to #118.
+Its siblings #112 to #118 were fixed after it, by settling only what each save sent.
 
 Pinned by:
 - `datastore/src/change-tracking/editDuringSave.test.ts`: the former `it.failing` pair, now `it`.
@@ -2757,14 +2757,28 @@ the next save stores it and goes clean; a failed save; set back to the sent valu
 property; an array push; an add edited before the save, with nothing after, another property
 after, and the same property again.
 
-## #118 — a `markDirty()` call made while a save is in flight is dropped — **OPEN** (2026-12-25)
+## #118 — a `markDirty()` call made while a save is in flight is dropped — **FIXED (pending test run)** (2026-12-25)
 
 `mergeChanges` sets `changeType` to `notModified` for every row the save sent. A `markDirty()`
 made after the save took its changes is dropped, so the entity is not sent again. An entity
 with pending edits stays dirty through #77's fix; one with only `markDirty()` does not.
 
-**Found by** reading, while fixing #77. Pinned by `it.failing` in
-`editDuringSave.siblings.test.ts`.
+**Found by** reading, while fixing #77.
+
+**Fix:**
+- Each attachment counts its `markDirty()` calls. `getAttachmentsChanges` records the count it
+  sent.
+- `mergeChanges` resets `changeType` only when the count is still the one sent. A call made
+  during the save leaves the entity marked, and the next save sends it.
+- An attachment replaced during the save starts a new count, so it can be sent once more.
+
+Pinned by `datastore/src/change-tracking/markDirtyDuringSave.test.ts`: the former `it.failing`,
+now `it`; the next save sends it as marked dirty and settles it; a failed save; a second save
+held behind the first, landing in order and out of order; an entity marked before the save and
+again during it; another entity marked during the save; an entity marked only before the save.
+
+The pins for #112 to #118 lived in `editDuringSave.siblings.test.ts`. Each moved to its own
+test file, and that file is gone.
 
 ## #119 — a late request for a dead-lettered change can undo the change that retired it — **OPEN** (2026-12-25)
 
