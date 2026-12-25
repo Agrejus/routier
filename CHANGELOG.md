@@ -20,6 +20,20 @@ Hand-written, one section per release, grouped by package with breaking changes 
   - PostgreSQL and PGlite: `ALTER TABLE "<table>" ALTER COLUMN "__version" TYPE TEXT USING "__version"::text;`
   - MySQL: ``ALTER TABLE `<table>` MODIFY `__version` VARCHAR(255) NULL;``
 
+### Fixed — @routier/core
+
+- An array no longer takes its item's settings. `s.array(item)` used to copy `optional`,
+  `nullable`, `key`, `default`, `from`, tags, indexes, serializers and more from the item onto
+  the array. The item keeps them; the array starts with its own defaults. A sensitive item
+  still makes the array sensitive (defect #120).
+
+### Fixed — @routier/datastore
+
+- `subscribe().every(...)` is live and returns an unsubscribe function, like `some` and
+  `count`. It used to run once and return `undefined` (defect #108).
+- `subscribe().remove(...)` runs once. It used to leave a subscription open that called back
+  with matching rows on every later change without removing them (defect #109).
+
 ## Export CollectionDependencies (2026-11-26)
 
 Releases `@routier/datastore` 0.5.1.

@@ -229,34 +229,30 @@ export class SelectionQueryable<Root extends {}, Shape, U, E extends boolean = f
     every<P extends {}>(expression: ParamsFilter<Shape, P>, params: P, done: CallbackResult<Explainable<E, boolean>>): U;
     every<P extends {} = never>(expression: Filter<Shape> | ParamsFilter<Shape, P> | CallbackResult<Explainable<E, boolean>>, paramsOrDone?: P | CallbackResult<Explainable<E, boolean>>, done?: CallbackResult<Explainable<E, boolean>>): U {
 
-        // Need to select everything
         const coalescedDone = (done != null ? done : paramsOrDone) as CallbackResult<Explainable<E, boolean>>;
+        const matches: Filter<Shape> = done != null
+            ? (row) => (expression as ParamsFilter<Shape, P>)([row, paramsOrDone as P])
+            : expression as Filter<Shape>;
 
-        return this._query<P, boolean>({
-            doneOrSelector: coalescedDone
-        }, (d, r) => {
+        const shape = (d: CallbackResult<boolean>, r: ResultType<Shape[]>) => {
 
             if (r.ok === Result.ERROR) {
                 d(r);
                 return;
             }
 
-            if (done != null) {
-                // params query
-                const params = paramsOrDone as P
-                const paramsExpression = expression as ParamsFilter<Shape, P>;
-                const result = r.data.filter(w => paramsExpression([w, params]));
+            d(Result.success(r.data.every(row => matches(row))));
+        };
+        const gate = createSubscriptionGate();
 
-                d(Result.success(result.length === r.data.length));
-                return;
-            }
+        this._query<P, boolean>({
+            doneOrSelector: coalescedDone
+        }, shape, gate);
 
-            // regular query
-            const regularExpression = expression as Filter<Shape>;
-            const result = r.data.filter(regularExpression);
+        const d = this.deliver<boolean>(coalescedDone);
+        const subscription = this.subscribeQuery<Shape[]>((r) => shape(d, r));
 
-            d(Result.success(result.length === r.data.length));
-        }, createSubscriptionGate()) as U;
+        return gate.close(subscription) as U;
     }
 
     min(selector: GenericFunction<Shape, number>, done: CallbackResult<Explainable<E, number>>): U {

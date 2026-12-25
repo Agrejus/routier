@@ -1,6 +1,6 @@
 # Known defects
 
-Status: 108 of 120 fixed (#74, #77, #79, #81, #100, #102, #104, #105, #107 and #110 pending test run). Open: #108, #109, #111 to #120.
+Status: 111 of 126 fixed (#74, #77, #79, #81, #100, #102, #104, #105, #107, #108, #109, #110 and #120 pending test run). Open: #111 to #119, #125, #126.
 Date: 2026-12-25
 
 Defects 1–10 came from the functional test program. #11–#13 came from the stress program
@@ -1908,9 +1908,9 @@ gate. The unsubscribe the terminal returns shuts the gate, then stops the subscr
 are still gated by `DataBridge.subscribe`, as since #78. One live query used for two terminals
 keeps two gates, so stopping one does not stop the other.
 
-Covers `toArray`, `first`, `firstOrUndefined`, `some`, `count`, `distinct`, `toGroup`, `min`,
-`max` and `sum`. `every` and `remove` return no unsubscribe, so nothing can close their gate; see
-#108 and #109.
+Covers `toArray`, `first`, `firstOrUndefined`, `some`, `every`, `count`, `distinct`, `toGroup`,
+`min`, `max` and `sum`. `every` joined the list with #108. `remove` holds no subscription since
+#109, so it has no gate to close.
 
 Pinned by:
 - `datastore/src/data-access/subscriptionDispose.test.ts`: the former `it.failing`, now run for
@@ -2584,22 +2584,46 @@ Pinned by `core/src/schema/foreignKeyModifiers.test.ts`: the foreign key through
 `default()`, `from()` and `tag()`, chains of them, number keys, a tracked computed, no foreign key
 on plain properties, and arrays that never take the item's foreign key.
 
-## #108 — a subscribed `every` returns no unsubscribe and never re-runs — **OPEN** (2026-12-25)
+## #108 — a subscribed `every` returns no unsubscribe and never re-runs — **FIXED (pending test run)** (2026-12-25)
 
 `subscribe().every(...)` returns `undefined`, not an unsubscribe function. `every` returns what
 `_query` returns, and `_query` returns nothing (`SelectionQueryable.ts`). It also never calls
 `subscribeQuery`, so the result is not live: it runs once and does not re-run on change.
 
-**Found by** reading, while fixing #79. Not confirmed by a run, and not pinned.
+**Found by** reading, while fixing #79. Not confirmed by a run.
 
-## #109 — a subscribed `remove` starts a subscription nobody can stop — **OPEN** (2026-12-25)
+**Fix:** `every` now works like `some`. It opens a gate, runs the first query through it, and
+subscribes. Both the first result and each re-run are checked against the condition, so a re-run
+calls back with a boolean too. It returns the gate's unsubscribe. Without `subscribe()` it still
+runs once.
+
+Pinned by:
+- `datastore/src/data-access/subscribedEvery.test.ts`: returns a function, true when all rows
+  match, false when one does not, true for no rows, re-runs after a save (with and without
+  params), stops after unsubscribe, a double unsubscribe is safe, a failed read calls back with
+  the error, and an unsubscribed `every` still runs once.
+- `datastore/src/data-access/subscriptionDispose.test.ts`: `every` and `every` with params added
+  to the #79 terminal table.
+
+## #109 — a subscribed `remove` starts a subscription nobody can stop — **FIXED (pending test run)** (2026-12-25)
 
 `subscribe().remove(...)` calls `_remove`, which subscribes through `subscribeQuery`. `remove`
 returns `void` and drops that unsubscribe, so the subscription stays open for the life of the
 store. Every later change to the schema re-runs the query and calls the callback with the rows
 it finds, without removing them.
 
-**Found by** reading, while fixing #79. Not confirmed by a run, and not pinned.
+**Found by** reading, while fixing #79. Not confirmed by a run.
+
+**Decision:** the docs never show `remove` after `subscribe()`, and its API reference says it
+returns `void`. No binding or example uses it. So `remove` now ignores `subscribe()`: it runs
+once, removes the matching rows, calls back once, and holds no subscription.
+
+**Fix:** `_remove` no longer calls `subscribeQuery`. The one-time read and removal are unchanged.
+
+Pinned by `datastore/src/data-access/subscribedRemove.test.ts`: removes every row, calls back
+with the removed rows, a filter and a filter with params remove only their rows, no rows calls
+back with none, no second callback after a later save, a matching row added later stays, a
+failed read calls back once with the error, and an unsubscribed `remove` behaves the same.
 
 ## #110 — the docs list `identity()` on dates and booleans, which do not offer it — **FIXED (pending test run)** (2026-12-25)
 
@@ -2703,7 +2727,7 @@ also list the opIds of the dead rows a confirmed change retires.
 
 **Found by** reading, while fixing #100. Not confirmed by a run, and not pinned.
 
-## #120 — an array takes its item's other settings — **OPEN** (2026-12-25)
+## #120 — an array takes its item's other settings — **FIXED (pending test run)** (2026-12-25)
 
 `SchemaArray` passes the item schema to the `SchemaBase` constructor, which copies every setting
 from it. #105 and #107 clear `literals` and `foreignKeyDefinition` on the array. The rest still
@@ -2712,7 +2736,49 @@ come through: `isOptional`, `isNullable`, `isKey`, `isIdentity`, `isReadonly`, `
 `s.array(s.string().optional())` is likely an optional array, and `s.array(s.string().default("x"))`
 an array whose default is `"x"`.
 
-**Found by** reading `SchemaArray` while fixing #107. Not confirmed by a run, and not pinned.
+**Found by** reading `SchemaArray` while fixing #107. Confirmed by reading: the copy is real.
+
+Most of these are reachable only from JavaScript or from code that builds modifiers by hand,
+because `s.array()` takes an item with no type-level modifiers. `tags`, `indexes`, `from`,
+`maxLength`, `dimensions`, and `isKey` through `s.string().key().tag("t").array()` are reachable
+from typed code.
+
+Nothing relied on the copy. The codegen handlers, the JSON Schema, the SQL column builders, the
+Dexie index seed and the `tooling/test-utils` generators read the item from `innerSchema`.
+
+**Fix:**
+- `SchemaArray` no longer passes its item to the `SchemaBase` constructor. An array starts with
+  every default. The item keeps all its settings on `innerSchema`.
+- One exception: `isSensitive`. A sensitive item still makes the array sensitive, so its values
+  stay hidden in logs, `.explain()`, telemetry and devtools. Dropping it would show them.
+- The explicit `foreignKeyDefinition = null` from #107 is gone; the default now covers it.
+
+Pinned by `core/src/schema/arrayItemSettings.test.ts`: each flag and value stays on the item and
+not the array, the compiled property is required, not nullable, read by its own name and not a
+key, the array's own modifiers still apply, an array with no item has every default, nested
+arrays keep settings two levels down, and sensitivity carries from the item.
+
+## #125 — a subscribed `some` re-runs with rows, not a boolean — **OPEN** (2026-12-25)
+
+`some` shapes its first result into a boolean, but it subscribes with the raw callback:
+`this.subscribeQuery<boolean>(d)` in `SelectionQueryable.ts`. A re-run returns the matching rows
+(at most one, from `take(1)`), and nothing turns them into `true` or `false`. So after a change
+the callback likely gets an array where it expects a boolean.
+
+`first` and `firstOrUndefined` shape their re-runs; `every` does since #108.
+
+**Found by** reading, while fixing #108. Not confirmed by a run, and not pinned.
+
+## #126 — `.tag().array()` keeps the item's type-level modifiers — **OPEN** (2026-12-25)
+
+`SchemaTag.array()` returns `SchemaArray<typeof this, TModifiers>`, so the array keeps the item's
+modifier names in its type. `s.string().key().tag("t").array()` is typed with `"key"`, and
+`x.computed(...).tracked().tag("t").array()` with `"computed" | "unmapped"`, which leaves it out
+of the create type. Since #120 the array keeps none of these settings at run time, so the type
+and the value disagree. `s.array()` passes `never` and is not affected.
+
+**Found by** reading, while fixing #120. Not confirmed by a run, and not pinned. No code in the
+repository uses either chain.
 
 ## Orientation for a new session
 
