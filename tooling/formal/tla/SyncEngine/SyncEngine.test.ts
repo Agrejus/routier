@@ -10,7 +10,7 @@ describe("SyncEngine model", () => {
         expect(result.verdict.kind).toBe("passed");
     }, 120000);
 
-    it("lets a mirror end on an older value when two saves overlap", async () => {
+    it("lets a mirror end on an older value when two saves overlap without ordering", async () => {
         const result = await runTlc(job("MC_unordered.cfg"));
 
         expect(result.verdict).toMatchObject({ kind: "violated", property: "MirrorsConverge" });

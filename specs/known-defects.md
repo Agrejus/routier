@@ -1,6 +1,6 @@
 # Known defects
 
-Status: 102 of 111 fixed (#74, #79, #104 and #105 pending test run). Open: #77, #81, #100, #102, #107, #108, #109, #110, #111.
+Status: 103 of 111 fixed (#74, #79, #102, #104 and #105 pending test run). Open: #77, #81, #100, #107, #108, #109, #110, #111.
 Date: 2026-12-25
 
 Defects 1–10 came from the functional test program. #11–#13 came from the stress program
@@ -2376,26 +2376,49 @@ tab under different time origins, and by `MC_tabclock.cfg`.
 
 ---
 
-## #102 — a mirror can end on an older value than the source — **OPEN** (2026-12-11)
+## #102 — a mirror can end on an older value than the source — **FIXED (pending test run)** (2026-12-25)
 
 Found by the TLA+ model of the sync engine (`tooling/formal/tla/SyncEngine`, T5).
 
-`PluginSyncEngine` starts each mirror write as soon as the source answers. Nothing orders two
-writes to the same mirror. Two overlapping saves of one row can finish on the mirror in the
-opposite order from the source. The source then holds the newer value and the mirror the older
-one, and every caller was told both saves succeeded. A mirror call that times out and applies late
-has the same effect. `OptimisticUpdatesDbPlugin` uses the engine with the durable source as its
-mirror, so after a reload the older value is what comes back.
+`PluginSyncEngine` started each mirror write as soon as the source answered. Nothing ordered two
+writes to the same mirror. Two overlapping saves of one row could finish on the mirror in the
+opposite order from the source. The source then held the newer value and the mirror the older
+one, and every caller was told both saves succeeded. `OptimisticUpdatesDbPlugin` uses the engine
+with the durable source as its mirror, so after a reload the older value came back.
 
-**Why open:** chaining each mirror's writes so they apply in the order the source answered is
-enough; `MC_ordered.cfg` shows convergence holds under that rule. But it serializes every mirror
-write. For an HTTP mirror, a save could not start until the previous save's request finished, so
-the write batcher could no longer merge saves made in quick succession into one request. That is a
-throughput change for the owner to weigh. Ordering inside the mirror plugin itself is the
-alternative.
+**Fix:** each mirror orders its writes per row.
+- Each mirror keeps a chain per row, keyed by schema and the row's key values
+  (`rowWriteOrder.ts`). The keys come from the mirror's changes and the source's result, so an id
+  the source assigned is known (`mirrorRowKeys.ts`).
+- A mirror write waits for the earlier writes of every row it touches, in the order the source
+  answered. Writes of different rows still run side by side, so an HTTP mirror can still batch
+  quick saves of different rows.
+- A write with no row id (an empty save, or an add the source returned no id for) has nothing to
+  order and starts at once, as before.
+- A row leaves the chain when its last write settles, so the chain does not grow.
+- A failed, refused or timed-out write releases its rows; the next write of the row still runs.
+- The `onMirrorPersisted` hook runs inside the ordered write, so etag adoption also runs in row order.
+- Each mirror has its own chain: a slow mirror does not hold another.
 
-Pinned by an `it.failing` property in `PluginSyncEngine.scheduler.test.ts` and by
-`MC_unordered.cfg`.
+**Limits:**
+- A mirror call that timed out and applies later can still land after a newer write. The engine
+  cannot recall it. `MirrorsConverge` in the model also assumes every mirror answered ok.
+- With `pluginCallTimeoutMs: 0`, a mirror call that never answers holds later writes of the same
+  row on that mirror forever. Other rows are not held.
+- An `after-all` save now answers only after the earlier save of the same row settled on the mirror.
+
+Pinned by:
+- `PluginSyncEngine.scheduler.test.ts`: the convergence property, now with both saves updating one
+  row (was `it.failing` with empty saves).
+- `PluginSyncEngine.rowOrder.test.ts`: one row is held until the earlier save settles, different
+  rows and empty saves run side by side, a save of two rows waits for both, a refused or timed-out
+  write lets the next one run, mirrors are ordered apart, and an `after-source` answer is not held.
+- `rowWriteOrder.test.ts`: the chain, including that a settled row is forgotten and that an older
+  write settling does not release a row a newer write still holds.
+- `mirrorRowKeys.test.ts`: keys from adds, updates, removes and the source's result; no key for a
+  row without an id or a schema the event does not carry.
+- TLA+: no spec change. `MC_ordered.cfg` models the fix and already passes; `MC_unordered.cfg`
+  still shows the engine without ordering (its test title now says so).
 
 ---
 
