@@ -1,6 +1,7 @@
 export type UnsavedRow<TRow> = {
     current: TRow;
     state: "pending" | "saved" | "discarded";
+    sending: TRow | undefined;
 };
 
 export const partitionSent = <T>(items: readonly T[], sent: readonly T[]) => {

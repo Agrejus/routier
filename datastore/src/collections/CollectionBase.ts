@@ -119,6 +119,10 @@ export abstract class CollectionBase<TEntity extends {}, TStore = unknown> imple
 
         this.dependencies.pipelines.prepareChanges.pipe(this.prepare.bind(this));
         this.dependencies.pipelines.afterPersist.pipe(this.afterPersist.bind(this));
+        this.dependencies.pipelines.saves.listen({
+            sending: changes => this.dependencies.changeTracker.beginSave(this.sentAddsOf(changes)),
+            settled: changes => this.dependencies.changeTracker.endSave(this.sentAddsOf(changes)),
+        });
 
         // Bind all public methods to ensure 'this' context is preserved
         this.hasChanges = this.hasChanges.bind(this);
@@ -195,6 +199,10 @@ export abstract class CollectionBase<TEntity extends {}, TStore = unknown> imple
             result[i] = this.dependencies.schema.clone(items[i]);
         }
         return result;
+    }
+
+    private sentAddsOf(changes: BulkPersistChanges) {
+        return changes.get<TEntity>(this.dependencies.schema.id)?.adds ?? [];
     }
 
     protected afterPersist(result: PartialResultType<{ changes: BulkPersistChanges, result: BulkPersistResult }>, done: CallbackPartialResult<{ changes: BulkPersistChanges, result: BulkPersistResult }>) {

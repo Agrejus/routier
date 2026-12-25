@@ -13,6 +13,7 @@ import { applyPatch, ImmutableUpdates, PendingUpdate, UpdateRecipe } from "./Imm
 import { clearRemovedValues } from "./clearRemovedValues";
 import { keepPendingEdits, pendingPaths, rootOf, sameValue, SentPaths, sentPathsOf, valueAtKey, withCurrentRoots } from "./editsDuringSave";
 import { partitionSent, settleUnsavedRows, UnsavedRow } from "./settledChanges";
+import { isSending, markSending, releaseSending } from "./sendingAdditions";
 
 const noSentPaths: SentPaths = new Map();
 
@@ -854,7 +855,7 @@ Plugin Document: ${JSON.stringify(add, null, 2)}`
 
     /** Registers the first generation of an added row. */
     private trackUnsaved(entity: InferCreateType<TEntity>) {
-        const slot: UnsavedRow<InferCreateType<TEntity>> = { current: entity, state: "pending" };
+        const slot: UnsavedRow<InferCreateType<TEntity>> = { current: entity, state: "pending", sending: undefined };
 
         this.unsavedRows.set(entity as object, slot);
         this.unsavedSlots.push(slot);
@@ -1232,35 +1233,37 @@ Plugin Document: ${JSON.stringify(add, null, 2)}`
     }
 
     prepareAdditions(): InferCreateType<TEntity>[] {
-        const size = this.additions.size;
-        if (size === 0) {
+        if (this.additions.size === 0) {
             return [];
         }
 
-        // Re-key from current content before anything leaves. A pending row can have been
-        // mutated since it was added — `project.taskCount = 4` on a proxy collection — and the
-        // content-hash key would still describe the row as it was, so `mergeChanges` could not
-        // pair the plugin's returned row back to it and threw (defect #25). Doing it here, rather
-        // than on every write, means one pass per save and no hook into the proxy.
-        this.additions.reindex();
+        const isInFlight = (entity: InferCreateType<TEntity>) => isSending(this.unsavedRows, entity);
 
-        const result: InferCreateType<TEntity>[] = new Array(size);
-        const sent = this.additions.values();
+        this.additions.reindex(isInFlight);
+
+        const sent = this.additions.values().filter(entity => isInFlight(entity) === false);
         const paths = new Map<InferCreateType<TEntity>, SentPaths>();
-
-        for (let index = 0; index < sent.length; index++) {
-            const entity = sent[index];
+        const result = sent.map(entity => {
             const tracking = trackingOfEntity(entity);
-            result[index] = this.schema.preprocess(entity) as InferCreateType<TEntity>;
 
             if (tracking?.isDirty === true) {
                 paths.set(entity, sentPathsOf(tracking.raw ?? entity, tracking.changes));
             }
-        }
+
+            return this.schema.preprocess(entity) as InferCreateType<TEntity>;
+        });
 
         this.sentAdditions.set(result, { entities: sent, paths });
 
         return result;
+    }
+
+    beginSave(sentAdds: readonly InferCreateType<TEntity>[]) {
+        markSending(this.unsavedRows, this.sentAdditions.get(sentAdds)?.entities ?? []);
+    }
+
+    endSave(sentAdds: readonly InferCreateType<TEntity>[]) {
+        releaseSending(this.unsavedRows, this.sentAdditions.get(sentAdds)?.entities ?? []);
     }
 
     clearChanges() {

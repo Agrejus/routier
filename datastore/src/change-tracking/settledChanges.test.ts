@@ -35,7 +35,7 @@ describe('partitionSent', () => {
 });
 
 describe('settleUnsavedRows', () => {
-    const slot = (current: { id: string }, state: UnsavedRow<{ id: string }>['state'] = 'pending'): UnsavedRow<{ id: string }> => ({ current, state });
+    const slot = (current: { id: string }, state: UnsavedRow<{ id: string }>['state'] = 'pending'): UnsavedRow<{ id: string }> => ({ current, state, sending: undefined });
 
     it('discards every pending slot when nothing is kept', () => {
         const slots = [slot(first), slot(second)];

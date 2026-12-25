@@ -33,7 +33,7 @@ export interface IAdditions<T extends {}> {
      * Called once per save, immediately before the rows are handed to the plugin, so the keys
      * describe exactly what goes over the wire.
      */
-    reindex(): void;
+    reindex(isPinned: (entity: InferCreateType<T>) => boolean): void;
     size: number;
     values(): InferCreateType<T>[];
     clear(): void;

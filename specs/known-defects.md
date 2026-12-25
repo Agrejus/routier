@@ -2942,7 +2942,7 @@ keyed and a plain tagged array have no modifiers, the item keeps `"key"`, an arr
 in the create type and required there. A strict type check against core's source passes with the
 fix and fails four assertions without it.
 
-## #121 — a second save started while one is in flight sends the first save's adds again — **OPEN** (2026-12-25)
+## #121 — a second save started while one is in flight sends the first save's adds again — **FIXED (pending test run)** (2026-12-25)
 
 `prepareAdditions` hands out every pending addition and leaves it pending until the save lands.
 A second save started before then sends the same additions again. The plugin inserts them twice,
@@ -2951,7 +2951,24 @@ with, and `mergeChanges` throws "Cannot find internal addition". Removals and im
 are sent twice the same way, which is harmless for them. Not new with #112: `clearChanges()`
 behaved the same.
 
-**Found by** reading, while fixing #112. Not confirmed by a run, and not pinned.
+**Found by** reading, while fixing #112.
+
+**Fix:**
+- The store now tells each collection when a save is sent and when it settles, through a small
+  `SaveLifecycle` in `datastore/src/saveLifecycle.ts`. A preview is never marked as sent.
+- When a save is sent, each addition it carries is marked as in flight on its unsaved-row slot.
+  When the save settles, landed or failed, the mark is cleared.
+- `prepareAdditions` leaves out an addition that is in flight, so a second save does not send it.
+- `reindex` keeps an in-flight addition under the key it was sent with, so its echo still finds
+  it after an edit made during the save.
+- With no save in flight, nothing is marked and the save is the same as before.
+- The helpers live in `datastore/src/change-tracking/sendingAdditions.ts`.
+
+Pinned by:
+- `datastore/src/change-tracking/secondSaveDuringSave.test.ts`: the second save does not send
+  the add; both land in order; out of order; the first fails; an add made after the first save
+  started is sent; a preview before the save; an identity-keyed add edited during the save.
+- `sendingAdditions.test.ts` (the helpers and pinned `reindex`) and `saveLifecycle.test.ts`.
 
 ## #122 — a tag given to a change made while a save is in flight is dropped — **OPEN** (2026-12-25)
 
