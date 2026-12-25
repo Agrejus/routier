@@ -6,7 +6,7 @@ import type { PluginEventCallbackPartialResult, PluginEventCallbackResult } from
 import { logger, uuid } from '@routier/core/utilities';
 import { MemoryPlugin } from '@routier/memory-plugin';
 import { HttpSwrDbPlugin } from './HttpSwrDbPlugin';
-import { createPersistEvent, createQueryEvent, destroyEvent, installFetchMock, waitFor } from './__tests__/httpTestKit';
+import { createPersistEvent, createQueryEvent, destroyEvent, installFetchMock, waitFor, writeQueueRows } from './__tests__/httpTestKit';
 
 type QueryFault = { kind: 'error'; error: Error } | { kind: 'throw'; thrown: string | Error } | null;
 
@@ -136,6 +136,14 @@ describe('HttpSwrDbPlugin when its store fails', () => {
         await saveAndSync();
 
         expect(warn).toHaveBeenCalledWith('[HttpSwrDbPlugin] translatePersistResponse threw', { collectionName: 'swrHardening', error: failure });
+    });
+
+    it('does not translate the echo of a collection it has no schema for', async () => {
+        await writeQueueRows(queueStore, [{ id: 'q1', collectionName: 'swrHardening', recordIds: '["a"]', changeKind: 'add', entityJson: '{"id":"a","name":"local"}' }]);
+
+        await plugin.syncNow();
+
+        expect(translate).not.toHaveBeenCalled();
     });
 
     it.each([
