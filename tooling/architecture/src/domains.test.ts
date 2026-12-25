@@ -59,7 +59,7 @@ function sourceFilesUnder(directory: string): string[] {
                 continue;
             }
 
-            if (/\.tsx?$/.test(entry.name) && /\.test\.tsx?$/.test(entry.name) === false) {
+            if (/\.tsx?$/.test(entry.name) && /\.test(\.helpers)?\.tsx?$/.test(entry.name) === false) {
                 found.push(path.relative(REPO_ROOT, path.join(current, entry.name)));
             }
         }
