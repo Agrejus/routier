@@ -3,6 +3,7 @@ import fc from 'fast-check';
 import { BulkPersistChanges, SchemaCollection, type BulkPersistResult } from '@routier/core/collections';
 import type { DbPluginBulkPersistEvent, DbPluginEvent, DbPluginQueryEvent, IDbPlugin, ITranslatedValue } from '@routier/core/plugins';
 import { PluginEventResult, Result, type PluginEventCallbackPartialResult, type PluginEventCallbackResult } from '@routier/core/results';
+import { s, type InferRoot } from '@routier/core/schema';
 import { PluginSyncEngine, type MirrorFailureMode } from './PluginSyncEngine';
 
 type Behavior = 'ok' | 'fail' | 'applyThenFail' | 'okTwice';
@@ -49,13 +50,22 @@ class ScheduledPlugin implements IDbPlugin {
     }
 }
 
-const persistEvent = (id: string): DbPluginBulkPersistEvent => ({
-    id,
-    schemas: new SchemaCollection(),
-    source: 'test',
-    action: 'persist',
-    operation: new BulkPersistChanges(),
-});
+const rowSchema = s.define('schedulerRow', {
+    id: s.string().key(),
+    title: s.string(),
+}).compile();
+
+const persistEvent = (id: string): DbPluginBulkPersistEvent => {
+    const operation = new BulkPersistChanges();
+    operation.resolve<InferRoot<typeof rowSchema>>(rowSchema.id).updates.push({ entity: { id: 'row', title: id }, changeType: 'markedDirty', delta: {} });
+    return {
+        id,
+        schemas: new SchemaCollection().set(rowSchema.id, rowSchema),
+        source: 'test',
+        action: 'persist',
+        operation,
+    };
+};
 
 type Answer = { readonly id: string; readonly ok: boolean; readonly settledMirrors: number; readonly appliedMirrors: number };
 
@@ -119,7 +129,7 @@ describe('PluginSyncEngine under every delivery order', () => {
         }));
     });
 
-    it.failing('leaves each mirror on the same value as the source after two overlapping saves of one row', async () => {
+    it('leaves each mirror on the same value as the source after two overlapping saves of one row', async () => {
         await fc.assert(fc.asyncProperty(freeScheduler(), async scheduler => {
             const source = new ScheduledPlugin('source', scheduler, () => 'ok');
             const mirror = new ScheduledPlugin('mirror', scheduler, () => 'ok');

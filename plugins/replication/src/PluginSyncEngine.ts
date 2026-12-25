@@ -17,6 +17,8 @@ import type { BulkPersistResult } from "@routier/core/collections";
 import { BulkPersistChanges } from "@routier/core/collections";
 import { logger, resolveBulkPersistChanges } from "@routier/core/utilities";
 import { carriesEtags, withoutEtags, withSourceEtags, type EtagOwner } from "./mirrorEtags";
+import { mirrorRowKeys } from "./mirrorRowKeys";
+import { RowWriteOrder } from "./rowWriteOrder";
 
 
 type MirrorTarget = { plugin: IDbPlugin; mirrorEvent: DbPluginBulkPersistEvent };
@@ -105,6 +107,7 @@ export class PluginSyncEngine implements IDbPlugin {
     private readonly etagOwner: EtagOwner | undefined;
     private readonly onMirrorPersisted?: (event: DbPluginBulkPersistEvent, result: BulkPersistResult) => void;
     private readonly pluginCallTimeoutMs: number;
+    private readonly mirrorRowOrders: RowWriteOrder[];
 
     /**
      * The SOURCE's name. Mirrors are copies of one database rather than databases in their own
@@ -127,6 +130,7 @@ export class PluginSyncEngine implements IDbPlugin {
         this.etagOwner = options.etagOwner;
         this.onMirrorPersisted = options.onMirrorPersisted;
         this.pluginCallTimeoutMs = options.pluginCallTimeoutMs ?? 60_000;
+        this.mirrorRowOrders = this.mirrorPlugins.map(() => new RowWriteOrder());
 
         if (this.persistAckMode === "after-source" && this.mirrorFailureMode === "surface") {
             logger.warn("[PluginSyncEngine] mirrorFailureMode=surface has no synchronous effect when persistAckMode=after-source; mirror failures are observed via onMirrorError/logging.");
@@ -202,14 +206,15 @@ export class PluginSyncEngine implements IDbPlugin {
         }
 
         const mirrors = this.mirrorPlugins.map((plugin) => ({ plugin, mirrorEvent: this.buildMirrorEvent(event, sourceResult) }));
-        const mirrorTasks = mirrors.map(({ plugin, mirrorEvent }) => {
-            return this.persistPlugin(plugin, mirrorEvent).then((result) => {
+        const mirrorTasks = mirrors.map(({ plugin, mirrorEvent }, index) => {
+            const keys = mirrorRowKeys(mirrorEvent.operation, sourceResult.data, mirrorEvent.schemas);
+            return this.mirrorRowOrders[index].run(keys, () => this.persistPlugin(plugin, mirrorEvent).then((result) => {
                 if (result.ok === Result.SUCCESS) {
                     this.onMirrorPersisted?.(mirrorEvent, result.data);
                 }
 
                 return { plugin, result };
-            });
+            }));
         });
 
         if (this.persistAckMode === "after-source") {
