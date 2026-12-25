@@ -1,6 +1,10 @@
 const config = require('../../jest.stryker');
 
-const base = config(['<rootDir>/plugins/replication/src/**/*.test.ts']);
+const base = config([
+    '<rootDir>/plugins/replication/src/**/*.test.ts',
+    '<rootDir>/tooling/e2e/src/swrServerToClient.test.ts',
+    '<rootDir>/tooling/e2e/src/replicationUpdateWire.test.ts',
+]);
 
 module.exports = {
     ...base,

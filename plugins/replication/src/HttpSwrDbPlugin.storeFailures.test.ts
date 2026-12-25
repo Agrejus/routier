@@ -6,7 +6,10 @@ import type { PluginEventCallbackPartialResult, PluginEventCallbackResult } from
 import { logger, uuid } from '@routier/core/utilities';
 import { MemoryPlugin } from '@routier/memory-plugin';
 import { HttpSwrDbPlugin } from './HttpSwrDbPlugin';
-import { createPersistEvent, createQueryEvent, destroyEvent, installFetchMock, waitFor, writeQueueRows } from './__tests__/httpTestKit';
+import { s } from '@routier/core/schema';
+import { createPersistEvent, createQueryEvent, destroyEvent, installFetchMock, queryPlugin, waitFor, writeQueueRows } from './__tests__/httpTestKit';
+
+const otherSchema = s.define('swrOther', { id: s.string().key().identity(), name: s.string() }).compile();
 
 type QueryFault = { kind: 'error'; error: Error } | { kind: 'throw'; thrown: string | Error } | null;
 
@@ -157,5 +160,51 @@ describe('HttpSwrDbPlugin when its store fails', () => {
 
         await waitFor(async () => (await plugin.pendingCount()) === 0, 'the change to be confirmed');
         expect(http.posts).toHaveLength(1);
+    });
+
+    it.each([
+        ['reading the store', 'store query failed', (store: FaultyStore) => { store.echoQueryFails = true; }],
+        ['writing the echo', 'echo write failed', (store: FaultyStore) => { store.echoPersistFails = true; }],
+    ])('warns with the store error when %s fails during reconcile', async (_, message, fail) => {
+        fail(swrStore);
+        const warn = jest.spyOn(logger, 'warn').mockImplementation(() => undefined);
+
+        await saveAndSync();
+
+        expect(warn).toHaveBeenCalledWith('[HttpSwrDbPlugin] could not reconcile the server response', { collectionName: 'swrHardening', error: new Error(message) });
+    });
+
+    it('does not warn about an echo it reconciled', async () => {
+        const warn = jest.spyOn(logger, 'warn').mockImplementation(() => undefined);
+
+        await saveAndSync();
+
+        expect(warn).not.toHaveBeenCalled();
+    });
+
+    it('adds an echoed row the store did not have', async () => {
+        translate.mockImplementation(() => [{ id: 'a', name: 'server' }, { id: 'b', name: 'extra' }]);
+
+        await saveAndSync();
+
+        expect(await queryPlugin(swrStore)).toEqual(expect.arrayContaining([{ id: 'b', name: 'extra' }]));
+    });
+
+    it('does not warn when the translator finds nothing in the response', async () => {
+        translate.mockImplementation(() => null);
+        const warn = jest.spyOn(logger, 'warn').mockImplementation(() => undefined);
+
+        await saveAndSync();
+
+        expect(warn).not.toHaveBeenCalled();
+    });
+
+    it('does not translate the echo of an unseen collection after reading another one', async () => {
+        await new Promise<void>(resolve => plugin.query(createQueryEvent(otherSchema), () => resolve()));
+        await writeQueueRows(queueStore, [{ id: 'q1', collectionName: 'swrHardening', recordIds: '["a"]', changeKind: 'add', entityJson: '{"id":"a","name":"local"}' }]);
+
+        await plugin.syncNow();
+
+        expect(translate).not.toHaveBeenCalled();
     });
 });
