@@ -1,7 +1,7 @@
 import { faker } from '@faker-js/faker';
 import { describe, it, expect, afterAll } from '@jest/globals';
 import { generateData, invokeCallback, seedData, wait } from '@routier/test-utils';
-import { CallbackResult, IDbPlugin, UnknownRecord, uuidv4 } from '@routier/core';
+import { IDbPlugin, UnknownRecord, uuidv4 } from '@routier/core';
 import { FileSystemPlugin } from '../FileSystemPlugin';
 import { TestDataStore } from './datastore/FileSystemDataStore';
 import path from "node:path"
@@ -21,7 +21,7 @@ const factory = (dbname?: string) => {
 describe("Product Tests", () => {
 
     afterAll(async () => {
-        await Promise.all(stores.map(x => x.destroyAsync()));
+        await Promise.all(stores.map(x => x.destroyAsync().catch((): void => undefined)));
     });
 
     describe('Save Operations', () => {
