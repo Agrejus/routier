@@ -27,6 +27,7 @@ import { StandardJSONSchemaV1, createStandardJsonSchemaProps, rehydrateSchemaFro
 import { SetHandlerBuilder } from '../codegen/handlers';
 import { createChangeTracker } from './changeTracker';
 import { findEtagProperty } from './utils/etagProperty';
+import { assertNoObjectIdentity } from './utils/objectIdentity';
 import { hasNestedElements, isArrayValued } from './utils/propertyKind';
 import { createFunctionSource, FunctionSource } from './generatedFunctions';
 
@@ -351,6 +352,7 @@ export class SchemaDefinition<T extends {}> extends SchemaBase<T, any> {
 
             const declaredProperties: PropertyInfo<T>[] = [];
             this._iterate(this, property => { declaredProperties.push(property); });
+            assertNoObjectIdentity(declaredProperties, this.collectionName);
             const plainPrimitiveTypes = new Set<SchemaTypes>([SchemaTypes.String, SchemaTypes.Number, SchemaTypes.Boolean]);
             const isPlainPrimitiveSchema = declaredProperties.every(property => plainPrimitiveTypes.has(property.type));
 
