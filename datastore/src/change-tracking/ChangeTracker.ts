@@ -9,7 +9,7 @@ import { SchemaPersistChanges, SchemaPersistResult, TagCollection } from "@routi
 import { GenericFunction } from "@routier/core/types";
 import { CallbackResult, Result } from "@routier/core/results";
 import { assertIsNotNull } from "@routier/core";
-import { applyPatch, ImmutableUpdates, UpdateRecipe } from "./ImmutableUpdates";
+import { applyPatch, ImmutableUpdates, PendingUpdate, UpdateRecipe } from "./ImmutableUpdates";
 import { clearRemovedValues } from "./clearRemovedValues";
 import { keepPendingEdits, pendingPaths, rootOf, SentPaths, sentPathsOf, withCurrentRoots } from "./editsDuringSave";
 import { partitionSent, settleUnsavedRows, UnsavedRow } from "./settledChanges";
@@ -140,6 +140,7 @@ export class ChangeTracker<TEntity extends {}> {
     private readonly sentEdits = new WeakMap<object, { key: IdType; paths: SentPaths }>();
     private readonly sentAdditions = new WeakMap<object, readonly InferCreateType<TEntity>[]>();
     private readonly sentRemovals = new WeakMap<object, readonly InferType<TEntity>[]>();
+    private readonly sentImmutableUpdates = new WeakMap<object, { key: IdType; update: PendingUpdate<TEntity> }>();
 
     /**
      * Set when the collection was declared with `.softDelete()`. Null means a removal really
@@ -405,9 +406,23 @@ Plugin Document: ${JSON.stringify(add, null, 2)}`
         this.settleRemovedAttachments(removals);
         this.removals = remaining;
         this.settleAdditions(sent.adds);
-        this.immutable.clear();
+        this.settleImmutableUpdates(sent.updates);
 
         return result;
+    }
+
+    private settleImmutableUpdates(sentUpdates: readonly EntityUpdateInfo<TEntity>[]) {
+        if (this.immutable.size === 0) {
+            return;
+        }
+
+        for (const info of sentUpdates) {
+            const record = this.sentImmutableUpdates.get(info.entity);
+
+            if (record != null) {
+                this.immutable.settle(record.key, record.update, id => this.canonicalAttachments.get(id)?.doc);
+            }
+        }
     }
 
     private settleAdditions(sentAdds: readonly InferCreateType<TEntity>[]) {
@@ -591,14 +606,13 @@ Plugin Document: ${JSON.stringify(add, null, 2)}`
             }
         }
 
-        for (const [, update] of this.immutable.entries()) {
-            const serializedEntity = this.schema.preprocess(update.current as InferCreateType<TEntity>);
+        for (const [key, update] of this.immutable.entries()) {
+            const serializedEntity = this.schema.preprocess(update.current);
+            this.sentImmutableUpdates.set(serializedEntity, { key, update });
             changes.push({
                 entity: serializedEntity,
                 delta: this.serializeDelta(serializedEntity, update.patch),
                 changeType: "propertiesChanged",
-                // `original` is already the whole entity as it was — the one mode that needs no
-                // reconstruction at all.
                 previous: this.serializePrevious(update.original, update.patch),
             });
         }

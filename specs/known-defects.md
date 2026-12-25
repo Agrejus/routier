@@ -2683,14 +2683,30 @@ sent. Same cause as #113.
 Pinned by `removeDuringSave.test.ts`: the former `it.failing`, now `it`; the save that does send
 the removal reports it; a removal the save sent is reported.
 
-## #115 — an immutable `update()` made while a save is in flight is never saved — **OPEN** (2026-12-25)
+## #115 — an immutable `update()` made while a save is in flight is never saved — **FIXED (pending test run)** (2026-12-25)
 
 `clearChanges()` calls `immutable.clear()`, which drops every pending update. That includes one
 made after the save took its changes. For a row the save sent, `mergeChanges` also adopts the
 sent value as the canonical row.
 
-**Found by** reading, while fixing #77. Pinned by `it.failing` in
-`editDuringSave.siblings.test.ts`.
+**Found by** reading, while fixing #77.
+
+**Fix:**
+- `getAttachmentsChanges` records the pending update it sent for each row, keyed by the
+  serialized entity it hands out.
+- `mergeChanges` no longer clears every pending update. It settles only the ones the save sent.
+- A row whose pending update is still the one sent goes clean, the same as before.
+- A row updated again during the save keeps what changed since the save, applied to the stored
+  row. That row is its new `original`, so `previous` reports the stored value.
+- A row first updated during the save is left pending.
+- `sameValue` (in `editsDuringSave.ts`) keeps a copied array or object from counting as a change.
+
+Pinned by:
+- `datastore/src/change-tracking/immutableUpdateDuringSave.test.ts`: the former `it.failing`,
+  now `it`; the held save stores only what it sent; `previous` is the stored value; a failed
+  save; a second save held behind the first; set back to the sent value; another row; another
+  property of the same row.
+- `ImmutableUpdates.settle.test.ts` and the `sameValue` cases in `editsDuringSave.test.ts`.
 
 ## #116 — a diff-tracked edit made while a save is in flight is overwritten — **OPEN** (2026-12-25)
 

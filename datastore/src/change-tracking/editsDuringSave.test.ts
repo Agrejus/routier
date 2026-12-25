@@ -1,5 +1,5 @@
 import { describe, expect, it } from '@jest/globals';
-import { keepPendingEdits, pendingPaths, rootOf, sentPathsOf, valueAtPath, withCurrentRoots } from './editsDuringSave';
+import { keepPendingEdits, pendingPaths, rootOf, sameValue, sentPathsOf, valueAtPath, withCurrentRoots } from './editsDuringSave';
 
 type Row = { name: string; address: { city: string }; tags: string[]; note: string | null };
 
@@ -190,5 +190,42 @@ describe('keepPendingEdits', () => {
         keepPendingEdits(state, {}, {}, []);
 
         expect(state.isPaused).toBe(true);
+    });
+});
+
+describe('sameValue', () => {
+    it.each([
+        ['equal strings', 'a', 'a'],
+        ['NaN', Number.NaN, Number.NaN],
+        ['null', null, null],
+        ['undefined', undefined, undefined],
+        ['equal arrays', ['x', 'y'], ['x', 'y']],
+        ['equal objects', { city: 'Paris', zip: '75001' }, { city: 'Paris', zip: '75001' }],
+        ['equal objects in another key order', { city: 'Paris', zip: '75001' }, { zip: '75001', city: 'Paris' }],
+        ['nested objects', { address: { city: 'Paris' }, tags: ['x'] }, { address: { city: 'Paris' }, tags: ['x'] }],
+        ['dates at one instant', new Date(5), new Date(5)],
+        ['empty arrays', [], []],
+    ])('treats %s as the same', (_name, left, right) => {
+        expect(sameValue(left, right)).toBe(true);
+    });
+
+    it.each([
+        ['different strings', 'a', 'b'],
+        ['a string and a number', '1', 1],
+        ['null and undefined', null, undefined],
+        ['null and an object', null, {}],
+        ['an object and null', {}, null],
+        ['arrays of another length', ['x'], ['x', 'y']],
+        ['arrays with another item', ['x', 'y'], ['x', 'z']],
+        ['an array and an object with its keys', ['x'], { 0: 'x' }],
+        ['an object with another value', { city: 'Paris' }, { city: 'Lyon' }],
+        ['an object with another key', { city: 'Paris' }, { town: 'Paris' }],
+        ['an object with an undefined key and one without', { city: undefined }, { town: undefined }],
+        ['dates at other instants', new Date(5), new Date(6)],
+        ['a date and an empty object', new Date(5), {}],
+        ['an empty object and a date', {}, new Date(5)],
+        ['zero and minus zero', 0, -0],
+    ])('treats %s as different', (_name, left, right) => {
+        expect(sameValue(left, right)).toBe(false);
     });
 });

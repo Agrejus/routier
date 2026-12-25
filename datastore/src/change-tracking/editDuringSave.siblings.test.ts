@@ -3,28 +3,12 @@ import {
     firstItem,
     heldSave,
     openProxy,
-    saved,
     seededDiff,
-    seededImmutable,
     seededProxy,
     seedRow,
-    storedNames,
 } from './editDuringSave.test.helpers';
 
 describe('changes made while a save is held, beyond an edit (open defects)', () => {
-    it.failing('an immutable update is stored by the next save (known defect #115)', async () => {
-        const { plugin, store, reader, item } = await seededImmutable();
-        store.items.update(item, { name: 'v1' });
-        const { saving } = await heldSave(plugin, store);
-        store.items.update(item, { name: 'v2' });
-        plugin.land();
-        await saving;
-
-        await saved(plugin, store);
-
-        expect(await storedNames(reader)).toEqual(['v2']);
-    });
-
     it.failing('a diff-tracked edit keeps its value (known defect #116)', async () => {
         const { plugin, store, item } = await seededDiff();
         item.name = 'v1';
