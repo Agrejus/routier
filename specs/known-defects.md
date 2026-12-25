@@ -2804,7 +2804,7 @@ not the array, the compiled property is required, not nullable, read by its own 
 key, the array's own modifiers still apply, an array with no item has every default, nested
 arrays keep settings two levels down, and sensitivity carries from the item.
 
-## #125 — a subscribed `some` re-runs with rows, not a boolean — **OPEN** (2026-12-25)
+## #125 — a subscribed `some` re-runs with rows, not a boolean — **FIXED (pending test run)** (2026-12-25)
 
 `some` shapes its first result into a boolean, but it subscribes with the raw callback:
 `this.subscribeQuery<boolean>(d)` in `SelectionQueryable.ts`. A re-run returns the matching rows
@@ -2813,7 +2813,17 @@ the callback likely gets an array where it expects a boolean.
 
 `first` and `firstOrUndefined` shape their re-runs; `every` does since #108.
 
-**Found by** reading, while fixing #108. Not confirmed by a run, and not pinned.
+**Found by** reading, while fixing #108. Not confirmed by a run.
+
+**Fix:** `some` now shapes its re-runs like `every` does since #108. One function turns the rows
+into `true` or `false`, or passes an error on. The first query and the subscription both call it.
+The subscription still goes through the #79 gate, and the re-run still has `take(1)` and the
+filter.
+
+Pinned by `datastore/src/data-access/subscribedSome.test.ts`: a re-run after a save calls back
+with `true`, not rows; true when a row matches; false for an empty collection; a re-run with no
+filter, after a removal, and with params; no re-run after unsubscribe; a failed read calls back
+with the error; and an unsubscribed `some` still runs once.
 
 ## #126 — `.tag().array()` keeps the item's type-level modifiers — **OPEN** (2026-12-25)
 
