@@ -335,6 +335,10 @@ export class SyncServer {
         const opIds = body.meta?.opIds;
         const saved: Row[] = [];
 
+        for (const superseded of body.meta?.supersededOpIds ?? []) {
+            this.seenOpIds.add(superseded);
+        }
+
         const each = (rows: Row[] | undefined, ids: string[] | undefined, apply: (row: Row) => void) => {
             (rows ?? []).forEach((row, index) => {
                 const opId = ids?.[index];
@@ -388,7 +392,7 @@ interface PostBody {
     adds?: Row[];
     updates?: Row[];
     removes?: Row[];
-    meta?: { opIds?: { adds?: string[]; updates?: string[]; removes?: string[] } };
+    meta?: { opIds?: { adds?: string[]; updates?: string[]; removes?: string[] }; supersededOpIds?: string[] };
 }
 
 /** Starts a server on a free port. `await using` or call `stop()` yourself. */

@@ -1,7 +1,7 @@
 ---- MODULE UnsyncedQueue ----
 EXTENDS Integers, FiniteSets
 
-CONSTANTS Entities, MaxWrites, MaxFaults, MaxRejects, StaleDelivery
+CONSTANTS Entities, MaxWrites, MaxFaults, MaxRejects, StaleDelivery, Supersede
 
 Kinds == {"add", "update", "remove"}
 Absent == -1
@@ -16,8 +16,8 @@ serverVars == <<server, seen>>
 wireVars == <<net, flusher, resp, reqNext, faults, rejects>>
 vars == <<queueVars, clientVars, serverVars, wireVars>>
 
-Row == [ent : Entities, kind : Kinds, seq : Nat, dead : BOOLEAN]
-Unit == [ent : Entities, kind : Kinds, op : Nat]
+Row == [ent : Entities, kind : Kinds, seq : Nat, dead : BOOLEAN, covers : SUBSET Nat]
+Unit == [ent : Entities, kind : Kinds, op : Nat, covers : SUBSET Nat]
 
 TypeOK ==
     /\ rows \subseteq Row
@@ -40,7 +40,12 @@ UnitKind(g) ==
     IF Newest(g).kind = "remove" THEN "remove"
     ELSE IF \E q \in g : q.kind = "add" THEN "add"
     ELSE Newest(g).kind
-UnitOf(snap, e) == [ent |-> e, kind |-> UnitKind(Group(snap, e)), op |-> Newest(Group(snap, e)).seq]
+GroupCovers(g) ==
+    IF Supersede
+    THEN (UNION {r.covers \cup {r.seq} : r \in g}) \ {Newest(g).seq}
+    ELSE {}
+UnitOf(snap, e) ==
+    [ent |-> e, kind |-> UnitKind(Group(snap, e)), op |-> Newest(Group(snap, e)).seq, covers |-> GroupCovers(Group(snap, e))]
 Units(snap) == {UnitOf(snap, e) : e \in {r.ent : r \in snap}}
 RowValue(r) == IF r.kind = "remove" THEN Absent ELSE r.seq
 PendingRows == {r \in rows : ~r.dead}
@@ -49,13 +54,14 @@ Current(m) == flusher.state = "waiting" /\ m.req = flusher.req
 Answer(m, status) == IF Current(m) /\ resp = "none" THEN status ELSE resp
 
 ApplyUnit(u) == IF u.kind = "remove" THEN Absent ELSE u.op
-Fresh(m) == {u \in m.units : u.op \notin seen}
+Covered(m) == UNION {u.covers : u \in m.units}
+Fresh(m) == {u \in m.units : u.op \notin seen \cup Covered(m)}
 ServerApply(m) ==
     /\ server' = [e \in Entities |->
             IF \E u \in Fresh(m) : u.ent = e
             THEN ApplyUnit(CHOOSE u \in Fresh(m) : u.ent = e)
             ELSE server[e]]
-    /\ seen' = seen \cup {u.op : u \in Fresh(m)}
+    /\ seen' = seen \cup Covered(m) \cup {u.op : u \in Fresh(m)}
 
 Init ==
     /\ \E start \in [Entities -> {Absent, 0}] : local = start /\ server = start
@@ -73,10 +79,13 @@ Init ==
 
 KindAllowed(e, k) == IF k = "add" THEN local[e] = Absent ELSE local[e] # Absent
 
+Replaced(e, k) == {r \in rows : r.ent = e /\ r.kind = k}
+Inherited(e, k) == IF Supersede THEN UNION {r.covers \cup {r.seq} : r \in Replaced(e, k)} ELSE {}
+
 Enqueue(e, k) ==
     /\ seqNext <= MaxWrites
     /\ KindAllowed(e, k)
-    /\ rows' = {r \in rows : ~(r.ent = e /\ r.kind = k)} \cup {[ent |-> e, kind |-> k, seq |-> seqNext, dead |-> FALSE]}
+    /\ rows' = (rows \ Replaced(e, k)) \cup {[ent |-> e, kind |-> k, seq |-> seqNext, dead |-> FALSE, covers |-> Inherited(e, k)]}
     /\ local' = [local EXCEPT ![e] = IF k = "remove" THEN Absent ELSE seqNext]
     /\ intent' = [intent EXCEPT ![e] = [seq |-> seqNext, kind |-> k]]
     /\ seqNext' = seqNext + 1

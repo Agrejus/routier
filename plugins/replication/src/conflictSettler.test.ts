@@ -108,7 +108,7 @@ describe('requeuedChange', () => {
 });
 
 describe('createConflictSettler', () => {
-    const unit = (entity: unknown): UnsyncedFlushUnit => ({ rows: [], kind: 'update', entity, payload: entity, opId: null, base: {} });
+    const unit = (entity: unknown): UnsyncedFlushUnit => ({ rows: [], kind: 'update', entity, payload: entity, opId: null, supersededOpIds: [], base: {} });
 
     const settler = (fetchRemote: () => Promise<UnknownRecord | null>, schemaOf: () => CompiledSchema<UnknownRecord> | null = () => schema, isConflict = isConflictResponse) => {
         const queue = new UnsyncedQueue(new MemoryPlugin(`settler-${Math.random()}`));

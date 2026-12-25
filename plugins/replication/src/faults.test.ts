@@ -224,7 +224,7 @@ describe('replication under injected network faults against the sync server', ()
         expect([seen.drop, seen['lose-ack'], seen.duplicate, seen.delay].every((count) => count > 0)).toBe(true);
     }, 60000 + RUNS * 300);
 
-    it.failing('keeps a newer edit when a timed-out request for an older one reaches the server late', async () => {
+    it('keeps a newer edit when a timed-out request for an older one reaches the server late', async () => {
         const { plugin, swrStore, drain } = open();
         await save(plugin, { adds: [{ id: 'x', name: 'first' }] });
         await plugin.syncNow();

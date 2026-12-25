@@ -210,6 +210,27 @@ describe('SyncServer', () => {
             expect(server.admin.rows('widgets')).toEqual([{ id: 'a', name: 'beta' }]);
         });
 
+        it('drops a late request whose opId a newer request superseded', async () => {
+            await post('/widgets', { adds: [{ id: 'a', name: 'alpha' }], meta: { opIds: { adds: ['op-1'] } } });
+            await post('/widgets', { updates: [{ id: 'a', name: 'newer' }], meta: { opIds: { updates: ['op-3'] }, supersededOpIds: ['op-2'] } });
+            await post('/widgets', { updates: [{ id: 'a', name: 'older' }], meta: { opIds: { updates: ['op-2'] } } });
+
+            expect(server.admin.rows('widgets')).toEqual([{ id: 'a', name: 'newer' }]);
+        });
+
+        it('still applies the superseding change itself', async () => {
+            await post('/widgets', { removes: [{ id: 'a' }], adds: [{ id: 'b', name: 'beta' }], meta: { opIds: { adds: ['op-b'], removes: ['op-r'] }, supersededOpIds: ['op-old'] } });
+
+            expect(server.admin.rows('widgets')).toEqual([{ id: 'b', name: 'beta' }]);
+        });
+
+        it('applies a late request as before when nothing superseded it', async () => {
+            await post('/widgets', { updates: [{ id: 'a', name: 'newer' }], meta: { opIds: { updates: ['op-3'] }, supersededOpIds: [] } });
+            await post('/widgets', { updates: [{ id: 'a', name: 'older' }], meta: { opIds: { updates: ['op-2'] } } });
+
+            expect(server.admin.rows('widgets')).toEqual([{ id: 'a', name: 'older' }]);
+        });
+
         it('rejects a malformed body', async () => {
             const response = await fetch(`${server.origin}/widgets`, {
                 method: 'POST',

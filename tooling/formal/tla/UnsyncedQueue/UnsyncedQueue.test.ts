@@ -10,8 +10,14 @@ describe("UnsyncedQueue model", () => {
         expect(result.verdict.kind).toBe("passed");
     }, 120000);
 
-    it("loses a newer edit when a timed-out request is delivered late", async () => {
+    it("keeps a newer edit when a timed-out request is delivered late", async () => {
         const result = await runTlc(job("MC_stale.cfg"));
+
+        expect(result.verdict.kind).toBe("passed");
+    }, 120000);
+
+    it("loses a newer edit to a late request when changes do not supersede older opIds", async () => {
+        const result = await runTlc(job("MC_stale_unfixed.cfg"));
 
         expect(result.verdict).toMatchObject({ kind: "violated", property: "LocalKeepsIntent" });
     }, 120000);
