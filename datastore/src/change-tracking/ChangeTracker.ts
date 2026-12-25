@@ -14,6 +14,7 @@ import { clearRemovedValues } from "./clearRemovedValues";
 import { keepPendingEdits, pendingPaths, rootOf, sameValue, SentPaths, sentPathsOf, valueAtKey, withCurrentRoots } from "./editsDuringSave";
 import { partitionSent, settleUnsavedRows, UnsavedRow } from "./settledChanges";
 import { isSending, markSending, releaseSending } from "./sendingAdditions";
+import { copyOfTags, settleSentTags } from "./sentTags";
 
 const noSentPaths: SentPaths = new Map();
 
@@ -200,7 +201,9 @@ export class ChangeTracker<TEntity extends {}> {
 
     tags = {
         get: () => this.resolveTagCollection(),
-        destroy: () => { this._tagCollection = null; }
+        destroy: () => { this._tagCollection = null; },
+        sendable: () => copyOfTags(this.resolveTagCollection()),
+        settle: (sent: TagCollection) => settleSentTags(this._tagCollection, sent),
     }
 
     /**

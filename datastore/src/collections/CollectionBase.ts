@@ -224,8 +224,7 @@ export abstract class CollectionBase<TEntity extends {}, TStore = unknown> imple
                 return;
             }
 
-            // destroy tags and let go of the references
-            changes.tags[Symbol.dispose]();
+            this.dependencies.changeTracker.tags.settle(changes.tags);
 
             assertIsNotNull(resolvedChanges, "Could not find resolved changes during afterPersist operation");
 
@@ -299,7 +298,7 @@ export abstract class CollectionBase<TEntity extends {}, TStore = unknown> imple
 
             assertIsNotNull(tags, "Could not find tag collection during prepare operation");
 
-            changes.tags = tags;
+            changes.tags = this.dependencies.changeTracker.tags.sendable();
             changes.adds = this.dependencies.changeTracker.prepareAdditions();
             changes.updates = this.dependencies.changeTracker.getAttachmentsChanges();
             changes.removes = this.dependencies.changeTracker.prepareRemovals();

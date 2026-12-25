@@ -203,3 +203,6 @@ export const pendingCounts = async (store: DataStore) => {
 
     return { adds: changes?.adds.length ?? 0, updates: changes?.updates.length ?? 0, removes: changes?.removes.length ?? 0 };
 };
+
+export const heldTags = (plugin: HeldSaves, index: number) =>
+    [...(plugin.held[index]?.event.operation.get(heldItemSchema.id)?.tags.values() ?? [])];

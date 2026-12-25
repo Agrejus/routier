@@ -2970,13 +2970,27 @@ Pinned by:
   started is sent; a preview before the save; an identity-keyed add edited during the save.
 - `sendingAdditions.test.ts` (the helpers and pinned `reindex`) and `saveLifecycle.test.ts`.
 
-## #122 — a tag given to a change made while a save is in flight is dropped — **OPEN** (2026-12-25)
+## #122 — a tag given to a change made while a save is in flight is dropped — **FIXED (pending test run)** (2026-12-25)
 
 `prepare` hands the save the collection's live `TagCollection`, and `afterPersist` disposes it.
 That clears the tags of every change, including ones made after the save took its changes. The
 change itself now stays pending (#112 to #118), but the next save sends it without its tag.
 
-**Found by** reading, while fixing #112 to #118. Not confirmed by a run, and not pinned.
+**Found by** reading, while fixing #112 to #118.
+
+**Fix:**
+- `prepare` hands the save a copy of the tags.
+- When the save lands, each tag it sent is dropped from the live tags only when the row still
+  holds that same tag. Then the copy is emptied.
+- A tag given during the save stays, and the next save sends it.
+- A failed save drops nothing, the same as before.
+- The helpers live in `datastore/src/change-tracking/sentTags.ts`.
+
+Pinned by:
+- `datastore/src/change-tracking/tagDuringSave.test.ts`: the tag is sent with the next save; it
+  is not in the held save's tags; a tag given before the save is not sent again; it is sent
+  again after a failed save.
+- `sentTags.test.ts`: the helpers on their own.
 
 ## #123 — an edit to an add in flight is lost on immutable and diff collections — **OPEN** (2026-12-25)
 
