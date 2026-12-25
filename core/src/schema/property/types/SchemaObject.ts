@@ -2,7 +2,6 @@ import { DefaultValue, SchemaModifiers, SchemaTypes } from "../../types";
 import { SchemaBase } from "../base/SchemaBase";
 import { SchemaDefault } from "../modifiers/SchemaDefault";
 import { SchemaFrom } from "../modifiers/SchemaFrom";
-import { SchemaIdentity } from "../modifiers/SchemaIdentity";
 import { SchemaNullable } from "../modifiers/SchemaNullable";
 import { SchemaOptional } from "../modifiers/SchemaOptional";
 import { SchemaTag } from "../modifiers/SchemaTag";
@@ -34,10 +33,6 @@ export class SchemaObject<T extends {}, TModifiers extends SchemaModifiers> exte
 
     default<I = never>(value: DefaultValue<T, I>, injected?: I) {
         return new SchemaDefault<T, I, TModifiers | "default">(value, injected, this);
-    }
-
-    identity() {
-        return new SchemaIdentity<T, TModifiers | "identity" | "readonly">(this);
     }
 
     array() {

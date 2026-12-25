@@ -1253,7 +1253,7 @@ Decisions made and implemented:
 Still deliberately open:
 
 - `SchemaTypes.Definition` handled as generic primitive everywhere.
-- `EnrichmentObjectIdentityHandler` is an explicit "do nothing right now".
+- `EnrichmentObjectIdentityHandler` was an explicit "do nothing right now". Removed by #104.
 - Renamed KEY properties (MemoryDataCollection addresses records by in-memory key name).
 
 ---
@@ -2398,7 +2398,7 @@ sure the `enriched` object exists when the identity sits at the root. Pinned by
 
 ---
 
-## #104 — a schema with an object marked as an identity does not compile — **OPEN** (2026-12-12)
+## #104 — a schema with an object marked as an identity does not compile — **FIXED (pending test run)** (2026-12-25)
 
 `s.define("x", { id: s.string().key(), owner: s.object({ name: s.string() }).identity() }).compile()`
 throws `Error finding code block for given path. Path: factory.function.enriched.object.enriched.[enriched.owner]`.
@@ -2409,9 +2409,19 @@ schema that uses it fails at compile.
 **Found by** mutation testing of `EnrichmentPrimitiveIdentityHandler` (codegen area): its
 `type != Object` check could not be tested, because no schema with an object identity compiles.
 
-**Why open:** the fix is a design choice. The handler could fall through and enrich the object
-like any other, or `identity()` could be removed from `SchemaObject`. Pinned by an `it.failing`
-test in `core/src/codegen/handlers/enrichment/EnrichmentObjectIdentityHandler.test.ts`.
+**Fix:** an object cannot be an identity. The docs already said so.
+- `SchemaObject` no longer offers `identity()`.
+- `compile()` refuses any object marked as an identity, at any depth, before code generation. This
+  covers the `.from(...).identity()` path, which still type-checks. The error is
+  `identity() is declared on '<path>', which is an object. An identity must be a string or number property.`
+- `EnrichmentObjectIdentityHandler` is deleted, and the primitive identity handler no longer checks
+  for objects. Both only ever saw object identities.
+- The modifier list and matrix in `docs/concepts/schema/` no longer list `identity()` for objects.
+
+Pinned by `core/src/schema/objectIdentity.test.ts` (replaces the `it.failing` pin): no method on an
+object, the clear error for a root, nested and empty object through `from()`, and an object with no
+identity still compiles. `core/type-tests/objectIdentity.ts` checks that `identity` is gone from the
+`SchemaObject` type.
 
 ## #105 — an optional literal property loses its allowed values — **FIXED (pending test run)** (2026-12-12)
 
@@ -2473,6 +2483,15 @@ store. Every later change to the schema re-runs the query and calls the callback
 it finds, without removing them.
 
 **Found by** reading, while fixing #79. Not confirmed by a run, and not pinned.
+
+## #110 — the docs list `identity()` on dates and booleans, which do not offer it — **OPEN** (2026-12-25)
+
+`docs/_snippets/code/from-docs/concepts/schema/schema-builder-reference/block-12.ts` (and its copy
+in `examples/from-docs/`) says `s.date().identity()` and `s.boolean().identity()` are available.
+`SchemaDate` and `SchemaBoolean` have no `identity()` method, so neither line type-checks. The
+`schema-api.md` matrix agrees with the code.
+
+**Found by** reading the docs while fixing #104. Not confirmed by a run. Not pinned.
 
 ## Orientation for a new session
 
