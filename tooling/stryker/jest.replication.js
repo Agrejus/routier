@@ -1,6 +1,10 @@
 const config = require('../../jest.stryker');
 
-const base = config(['<rootDir>/plugins/replication/src/**/*.test.ts']);
+const base = config([
+    '<rootDir>/plugins/replication/src/**/*.test.ts',
+    '<rootDir>/tooling/e2e/src/swrServerToClient.test.ts',
+    '<rootDir>/tooling/e2e/src/replicationUpdateWire.test.ts',
+]);
 
 module.exports = {
     ...base,
@@ -13,4 +17,5 @@ module.exports = {
         '<rootDir>/node_modules/@routier/memory-plugin',
     ],
     setupFiles: [...(base.setupFiles ?? []), '<rootDir>/tooling/stryker/replication.setup.js'],
+    setupFilesAfterEnv: ['<rootDir>/plugins/dexie/jest.setup.js'],
 };

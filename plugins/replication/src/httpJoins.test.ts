@@ -198,6 +198,6 @@ describe('joins over HTTP', () => {
 
         await expect(
             swr.teams.join(s => s.members, t => t.id, m => m.teamId).toArrayAsync()
-        ).rejects.toThrow(/cannot execute a join/i);
+        ).rejects.toThrow(/cannot execute a join.*Use HttpDbPlugin for joined reads/i);
     });
 });
