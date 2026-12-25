@@ -171,7 +171,7 @@ The `loadState` of one file-system collection. The collection reads its file onc
 
 - A failed read leaves the collection unloaded, so the next load reads the file again.
 - `empty` means the collection loaded with no file on disk.
-- Known defect #74: a destroy during a read lets the read put the destroyed rows back.
+- A destroy during a read waits for the read, then removes the file and the rows. A load during a destroy waits for the destroy (#74).
 
 ```mermaid
 stateDiagram-v2

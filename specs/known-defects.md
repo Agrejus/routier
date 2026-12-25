@@ -1799,19 +1799,33 @@ Found by the statechart tests (`tooling/formal/charts/`, drawn in
 the state after every step, and paths cover every pair of consecutive transitions. All six are
 ordering bugs: each needs a second event to land while the first is still in flight.
 
-## #74 — destroying a file-system collection during a read brings its rows back — **OPEN**
+## #74 — destroying a file-system collection during a read brings its rows back — **FIXED (pending test run)**
 
 `FileSystemDbCollection.destroy` unlinks the file and clears the in-memory view. A `load()` whose
 `readFile` started before the destroy finishes after it, hydrates the destroyed rows and sets
 `loadState` to `loaded`. The next save writes them back to disk.
 
-Pinned by `it.failing` in `plugins/file-system/src/tests/destroyDuringLoad.test.ts` and by the
-`loading -DESTROY-> destroyed` paths of the file-system load chart.
-
 Not reachable through `FileSystemPlugin.destroy`, which drops the registry entry rather than
-destroying the collection. Left open because a correct fix needs loads to wait for a destroy that
-is in progress, not just a flag: a load that starts between the destroy starting and the unlink
-finishing reads the file that is about to go.
+destroying the collection.
+
+**Fix:** `FileSystemDbCollection` now runs loads and destroys one after the other.
+- A destroy asked while a read is in flight waits for the read, then runs.
+- A new `destroying` state covers the unlink. A load asked then waits for the destroy and reads
+  the file afresh, so it ends empty. A save goes through `load`, so it waits too.
+- A second destroy asked during a destroy waits for the first, then runs.
+- If the unlink fails, the collection goes back to the state it had and keeps its rows.
+
+A destroy while a save is already writing is not covered; see #111.
+
+Pinned by:
+- `plugins/file-system/src/tests/destroyDuringLoad.test.ts`: the former `it.failing`, plus tests
+  that the read in flight is answered, the file is removed, a destroy after a failed read still
+  runs, two destroys during a read both answer, a load during a destroy ends empty and answers
+  after it, two destroys in a row both succeed, a destroy with no file works, and a failed unlink
+  keeps the rows, answers a waiting load and allows a later destroy.
+- The `loading -DESTROY-> destroyed` paths of the file-system load chart
+  (`plugins/file-system/src/FileSystemDbCollection.chart.test.ts`), no longer marked as a known
+  defect.
 
 ## #75 — `FileSystemPlugin.destroy` failed with `ENOTEMPTY` while a save was in flight — **FIXED** (2026-12-11)
 
@@ -2473,6 +2487,18 @@ store. Every later change to the schema re-runs the query and calls the callback
 it finds, without removing them.
 
 **Found by** reading, while fixing #79. Not confirmed by a run, and not pinned.
+
+## #111 — destroying a file-system collection while a save is writing brings the file back — **OPEN** (2026-12-25)
+
+`FileSystemDbCollection.save` writes a temp file and then renames it over the collection file.
+`destroy` does not wait for that write. If `destroy` unlinks the file while a save is between its
+write and its rename, the rename lands after the unlink and the file comes back with the rows from
+before the destroy. The next load reads them.
+
+Not reachable through `FileSystemPlugin.destroy`, which waits for writes in flight (#75) and drops
+the registry entry. The same wait-for-writes idea would work inside the collection.
+
+**Found by** reading, while fixing #74. Not confirmed by a run, and not pinned.
 
 ## Orientation for a new session
 

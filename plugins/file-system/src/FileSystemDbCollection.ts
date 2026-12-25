@@ -10,11 +10,9 @@ let temporaryFileCounter = 0;
 export class FileSystemDbCollection extends MemoryDataCollection {
 
     private path: string;
-    // The instance is shared process-wide (see FileSystemPlugin's registry), so the file is
-    // read exactly once and the in-memory view is authoritative from then on. Re-reading on
-    // a later save would resurrect rows another writer removed after the file was written.
-    private loadState: 'unloaded' | 'loading' | 'loaded' = 'unloaded';
+    private loadState: 'unloaded' | 'loading' | 'loaded' | 'destroying' = 'unloaded';
     private loadWaiters: CallbackResult<never>[] = [];
+    private destroyWaiters: (() => void)[] = [];
 
     constructor(path: string, schema: CompiledSchema<any>) {
         super(schema);
@@ -35,31 +33,40 @@ export class FileSystemDbCollection extends MemoryDataCollection {
     }
 
     override destroy(done: CallbackResult<never>) {
-        try {
+        if (this.loadState === 'loading') {
+            this.loadWaiters.push(() => this.destroy(done));
+            return;
+        }
 
-            if (fs.existsSync(this.fileNameAndPath) === false) {
-                super.destroy(done)
-                return;
+        if (this.loadState === 'destroying') {
+            this.destroyWaiters.push(() => this.destroy(done));
+            return;
+        }
+
+        if (fs.existsSync(this.fileNameAndPath) === false) {
+            super.destroy(done);
+            return;
+        }
+
+        const previousState = this.loadState;
+        this.loadState = 'destroying';
+
+        fs.unlink(this.fileNameAndPath, (error) => {
+            if (error && error.code !== 'ENOENT') {
+                this.loadState = previousState;
+                done(Result.error(error));
+            } else {
+                this.loadState = 'unloaded';
+                super.destroy(done);
             }
 
-            fs.unlink(this.fileNameAndPath, (e) => {
-                // The existsSync check above is not a guarantee: another destroy for the
-                // same file can land in between. A file that is already gone is the
-                // outcome destroy wants, so ENOENT is success, not failure.
-                if (e && (e as NodeJS.ErrnoException).code !== 'ENOENT') {
-                    done(Result.error(e));
-                    return;
-                }
+            this.releaseDestroyWaiters();
+        });
+    }
 
-                // A destroyed collection may be reused (the registry entry can outlive the
-                // file when destroy comes through the collection); the next load must
-                // re-read rather than trust the emptied view.
-                this.loadState = 'unloaded';
-
-                super.destroy(done)
-            });
-        } catch (e: any) {
-            done(Result.error(e));
+    private releaseDestroyWaiters() {
+        for (const waiter of this.destroyWaiters.splice(0, this.destroyWaiters.length)) {
+            waiter();
         }
     }
 
@@ -70,8 +77,11 @@ export class FileSystemDbCollection extends MemoryDataCollection {
             return;
         }
 
-        // Loads coalesce: whoever arrives while a read is in flight waits for that read
-        // instead of starting another, so a save never runs against a half-hydrated view.
+        if (this.loadState === 'destroying') {
+            this.destroyWaiters.push(() => this.load(done));
+            return;
+        }
+
         this.loadWaiters.push(done);
 
         if (this.loadState === 'loading') {
@@ -81,8 +91,6 @@ export class FileSystemDbCollection extends MemoryDataCollection {
         this.loadState = 'loading';
 
         this.readAndHydrate(result => {
-            // An error leaves the collection unloaded so the next attempt re-reads;
-            // success makes the in-memory view authoritative for the process lifetime.
             this.loadState = result.ok === Result.ERROR ? 'unloaded' : 'loaded';
 
             const waiters = this.loadWaiters.splice(0, this.loadWaiters.length);
