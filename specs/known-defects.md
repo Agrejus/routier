@@ -2566,14 +2566,23 @@ reported error never throws into the processor. Pinned by "reports an error once
 processor swallows what its callback throws" in `TrampolinePipeline.test.ts` and the unit version
 in `TrampolinePipeline.work.test.ts`.
 
-## #107 — a foreign key is lost when another modifier is added after it — **OPEN** (2026-12-25)
+## #107 — a foreign key is lost when another modifier is added after it — **FIXED (pending test run)** (2026-12-25)
 
 `SchemaForeignKey` sets `foreignKeyDefinition`, and it offers `identity()`, `default()`, `from()`
 and `tag()`. Each of these wraps it in a new schema, and the `SchemaBase` constructor does not copy
 `foreignKeyDefinition`. So `s.string().foreignKey(other, "id").default("x")` likely ends with no
 foreign key on the property.
 
-**Found by** reading `SchemaBase` while fixing #105. Not confirmed by a run. Not pinned yet.
+**Found by** reading `SchemaBase` while fixing #105. Not confirmed by a run.
+
+**Fix:**
+- The `SchemaBase` constructor now copies `foreignKeyDefinition` from the schema it wraps.
+- `SchemaArray` clears it, like `literals` in #105. An array never takes its items' foreign key.
+  The item keeps it on `innerSchema`.
+
+Pinned by `core/src/schema/foreignKeyModifiers.test.ts`: the foreign key through `identity()`,
+`default()`, `from()` and `tag()`, chains of them, number keys, a tracked computed, no foreign key
+on plain properties, and arrays that never take the item's foreign key.
 
 ## #108 — a subscribed `every` returns no unsubscribe and never re-runs — **OPEN** (2026-12-25)
 
@@ -2592,14 +2601,18 @@ it finds, without removing them.
 
 **Found by** reading, while fixing #79. Not confirmed by a run, and not pinned.
 
-## #110 — the docs list `identity()` on dates and booleans, which do not offer it — **OPEN** (2026-12-25)
+## #110 — the docs list `identity()` on dates and booleans, which do not offer it — **FIXED (pending test run)** (2026-12-25)
 
 `docs/_snippets/code/from-docs/concepts/schema/schema-builder-reference/block-12.ts` (and its copy
 in `examples/from-docs/`) says `s.date().identity()` and `s.boolean().identity()` are available.
 `SchemaDate` and `SchemaBoolean` have no `identity()` method, so neither line type-checks. The
 `schema-api.md` matrix agrees with the code.
 
-**Found by** reading the docs while fixing #104. Not confirmed by a run. Not pinned.
+**Found by** reading the docs while fixing #104. Not confirmed by a run.
+
+**Fix:** both copies of the snippet now list `identity()` on string and number only, and show
+date, boolean, object and array as not offering it. No test: these snippets have no imports and
+nothing type-checks them, and no page includes this one.
 
 ## #111 — destroying a file-system collection while a save is writing brings the file back — **OPEN** (2026-12-25)
 
@@ -2689,6 +2702,17 @@ check it: no config turns on both `StaleDelivery` and rejects with `LocalKeepsIn
 also list the opIds of the dead rows a confirmed change retires.
 
 **Found by** reading, while fixing #100. Not confirmed by a run, and not pinned.
+
+## #120 — an array takes its item's other settings — **OPEN** (2026-12-25)
+
+`SchemaArray` passes the item schema to the `SchemaBase` constructor, which copies every setting
+from it. #105 and #107 clear `literals` and `foreignKeyDefinition` on the array. The rest still
+come through: `isOptional`, `isNullable`, `isKey`, `isIdentity`, `isReadonly`, `defaultValue`,
+`fromPropertyName`, `tags`, `indexes`, the serializers and others. So
+`s.array(s.string().optional())` is likely an optional array, and `s.array(s.string().default("x"))`
+an array whose default is `"x"`.
+
+**Found by** reading `SchemaArray` while fixing #107. Not confirmed by a run, and not pinned.
 
 ## Orientation for a new session
 

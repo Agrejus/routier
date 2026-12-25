@@ -99,6 +99,7 @@ export abstract class SchemaBase<T extends any, TModifiers extends SchemaModifie
             this.isDistinct = entity.isDistinct;
             this.isEtag = entity.isEtag;
             this.etagComparator = entity.etagComparator;
+            this.foreignKeyDefinition = entity.foreignKeyDefinition;
         }
 
         this.literals = literals ?? entity?.literals ?? [];

@@ -19,6 +19,7 @@ export class SchemaArray<T extends any, TModifiers extends SchemaModifiers> exte
     constructor(entity?: SchemaBase<T[], TModifiers>, literals?: T[][]) {
         super(entity, literals ?? []);
         this.innerSchema = entity;
+        this.foreignKeyDefinition = null;
     }
 
     from(propertyName: string) {
