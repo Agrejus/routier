@@ -1,5 +1,5 @@
 import { CompiledSchema, IdType, InferType } from "@routier/core/schema";
-import { sameValue, valueAtPath } from "./editsDuringSave";
+import { sameValue, valueAtKey } from "./editsDuringSave";
 
 /**
  * Pending updates expressed as patches against immutable snapshots.
@@ -124,7 +124,7 @@ export class ImmutableUpdates<TEntity extends {}> {
         }
 
         const since = Object.entries(diff(sent.current, latest.current))
-            .filter(([key]) => sameValue(valueAtPath(sent.current, key), valueAtPath(latest.current, key)) === false);
+            .filter(([key]) => sameValue(valueAtKey(sent.current, key), valueAtKey(latest.current, key)) === false);
         const attached = resolveAttached(id);
 
         if (attached != null && since.length > 0) {

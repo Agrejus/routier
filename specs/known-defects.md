@@ -2805,6 +2805,44 @@ an array whose default is `"x"`.
 
 **Found by** reading `SchemaArray` while fixing #107. Not confirmed by a run, and not pinned.
 
+## #121 — a second save started while one is in flight sends the first save's adds again — **OPEN** (2026-12-25)
+
+`prepareAdditions` hands out every pending addition and leaves it pending until the save lands.
+A second save started before then sends the same additions again. The plugin inserts them twice,
+or refuses the duplicate key. When both land, the second echo has no pending addition to pair
+with, and `mergeChanges` throws "Cannot find internal addition". Removals and immutable updates
+are sent twice the same way, which is harmless for them. Not new with #112: `clearChanges()`
+behaved the same.
+
+**Found by** reading, while fixing #112. Not confirmed by a run, and not pinned.
+
+## #122 — a tag given to a change made while a save is in flight is dropped — **OPEN** (2026-12-25)
+
+`prepare` hands the save the collection's live `TagCollection`, and `afterPersist` disposes it.
+That clears the tags of every change, including ones made after the save took its changes. The
+change itself now stays pending (#112 to #118), but the next save sends it without its tag.
+
+**Found by** reading, while fixing #112 to #118. Not confirmed by a run, and not pinned.
+
+## #123 — an edit to an add in flight is lost on immutable and diff collections — **OPEN** (2026-12-25)
+
+The #117 fix covers proxy collections. On an immutable collection, `update()` of a row whose
+add is in flight replaces the pending addition. With a known key the echo is merged over the new
+value and the edit is lost. With an identity key the echo cannot find its addition and
+`mergeChanges` throws. On a diff collection the echo is merged over the caller's object.
+
+**Found by** reading, while fixing #117. Not confirmed by a run, and not pinned.
+
+## #124 — a `markDirty()` made during a save is dropped on an immutable or marked diff row — **OPEN** (2026-12-25)
+
+Two corners the #116 and #118 fixes do not reach:
+- An immutable row the save sent is attached again as `notModified`, so a `markDirty()` made
+  during the save is dropped.
+- A diff row that was marked dirty before the save is sent without its content hash, so an
+  edit made to it during the save is merged over, as #116 was.
+
+**Found by** reading, while fixing #116 and #118. Not confirmed by a run, and not pinned.
+
 ## Orientation for a new session
 
 **Where the test program lives**
