@@ -1,6 +1,6 @@
 # Known defects
 
-Status: 118 of 130 fixed (#74, #77, #79, #81, #100, #102, #104, #105, #107 to #110, #112 to #118 and #120 pending test run). Open: #111, #119, #121 to #126.
+Status: 118 of 126 fixed (#74, #77, #79, #81, #100, #102, #104, #105, #107 to #110, #112 to #118 and #120 pending test run). Open: #111, #119, #121 to #126.
 Date: 2026-12-25
 
 Defects 1–10 came from the functional test program. #11–#13 came from the stress program
