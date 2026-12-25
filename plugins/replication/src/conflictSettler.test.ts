@@ -150,6 +150,12 @@ describe('createConflictSettler', () => {
         expect(fetchRemote).not.toHaveBeenCalled();
     });
 
+    it('settles a conflict without an exclusive section', async () => {
+        const { settle } = settler(async () => ({ id: 't1', title: 'Theirs', version: 2 }));
+
+        expect(await settle.settle('settlerTodos', unit(local), conflictWith(null))).toEqual({ sent: 0, failed: 0, rejected: 0, resolved: 1 });
+    });
+
     it('rejects a change whose row is not an object', async () => {
         const { settle } = settler(async () => null);
 
