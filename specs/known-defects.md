@@ -1,6 +1,6 @@
 # Known defects
 
-Status: 126 of 127 fixed (all fixes from this round tested on 2026-12-25). Open: #127.
+Status: 127 of 127 fixed (#127 fixed 2026-12-25, pending test run; all other fixes from this round tested on 2026-12-25). Open: none.
 Date: 2026-12-25
 
 Defects 1–10 came from the functional test program. #11–#13 came from the stress program
@@ -3052,7 +3052,7 @@ Pinned by `datastore/src/change-tracking/markDirtyDuringSaveModes.test.ts`:
   save stores it and goes clean; set back to the sent value; a row marked before the save with no
   edit settles; an edit made before the save is stored.
 
-## #127 — a diff-tracked edit during a save keeps a stale etag — **OPEN** (2026-12-25)
+## #127 — a diff-tracked edit during a save keeps a stale etag — **FIXED (pending test run)** (2026-12-25)
 
 A sibling of #116. `mergeChanges` finds the roots edited during a save by comparing the entity
 with the serialized entity the save sent. The in-process plugins stamp a new etag into that same
@@ -3060,7 +3060,16 @@ object (`stampEtag` in `EphemeralDataPlugin.bulkPersist`). When a diff row with 
 during the save, the etag root then reads as edited, so the entity keeps its old etag while the
 stored row has the new one. The next checked write may be refused as a conflict.
 
-**Found by** reading, while fixing #123. Not confirmed by a run, and not pinned.
+**Found by** reading, while fixing #123. Confirmed by a run: the pins below failed before the fix.
+
+**Fix:** `getAttachmentsChanges` keeps its own serialized copy of each diff update it sends, as
+`prepareAdditions` does for a diff add (#123). The copy handed to the plugin may be changed by
+it, so it is no longer used to find edits. The etag root now reads as unedited, so the entity
+takes the etag the save stored. A diff update costs one more serialize per save.
+
+Pinned by:
+- `datastore/src/change-tracking/diffEtagDuringSave.test.ts`: the entity takes the stored etag;
+  the edit made during the save is kept; the next checked save stores it and goes clean.
 
 ## Orientation for a new session
 

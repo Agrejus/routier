@@ -648,7 +648,7 @@ Plugin Document: ${JSON.stringify(add, null, 2)}`
             this.sentEdits.set(serializedEntity, {
                 key: canonicalAttachment.key,
                 paths: sentPathsOf(rawDoc, tracking?.changes ?? {}),
-                snapshot: sentHash === undefined ? undefined : { hash: sentHash, entity: serializedEntity },
+                snapshot: sentHash === undefined ? undefined : { hash: sentHash, entity: this.schema.preprocess(rawDoc as InferCreateType<TEntity>) },
                 marks: canonicalAttachment.marks,
             });
 
