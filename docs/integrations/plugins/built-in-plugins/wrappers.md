@@ -65,7 +65,7 @@ try {
 
 The inner plugin must enforce conditional updates. SQLite (except D1), PostgreSQL, MySQL, MongoDB, memory, browser-storage, and file-system support the contract. Dexie and PouchDB do not. Existing SQL tables need an added nullable text `__version` column; newly created tables receive it automatically.
 
-Tables created by an earlier release have a numeric `__version` column. SQLite keeps working with it. PostgreSQL and MySQL refuse the save with `VersionColumnTypeError`, which names the statement to run once:
+Tables created by an earlier release have a numeric `__version` column. SQLite keeps working with it. On PostgreSQL and MySQL, convert the column yourself before upgrading. Run this once per table:
 
 ```sql
 -- PostgreSQL

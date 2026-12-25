@@ -5,7 +5,6 @@ import { s } from '@routier/core/schema';
 import { ConcurrencyDbPlugin, IDbPlugin, OptimisticConcurrencyError } from '@routier/core';
 import { DataStore } from '@routier/datastore';
 import { MysqlDbPlugin } from '@routier/mysql-plugin';
-import { VersionColumnTypeError } from '@routier/sql-plugin-core';
 
 const shouldRun = process.env.E2E_CONTAINERS === '1';
 
@@ -63,17 +62,6 @@ suite('MySQL: a numeric __version column from an earlier release (defect #81)', 
         return store;
     };
 
-    const globalSqlMode = async (database: string): Promise<string> => {
-        const rows = await sql(database, 'SELECT @@GLOBAL.sql_mode AS mode');
-        const row = Array.isArray(rows) ? rows[0] : undefined;
-
-        if (typeof row === 'object' && row !== null && 'mode' in row && typeof row.mode === 'string') {
-            return row.mode;
-        }
-
-        throw new Error('MySQL did not report its global sql_mode');
-    };
-
     const storedRow = async (database: string) =>
         sql(database, 'SELECT `balance`, CAST(`__version` AS CHAR) AS version FROM `e2e_my_legacy_accounts` WHERE `id` = ?', ['a']);
 
@@ -91,36 +79,6 @@ suite('MySQL: a numeric __version column from an earlier release (defect #81)', 
 
     afterAll(async () => {
         await server?.stop();
-    });
-
-    it('refuses the save with the MODIFY that converts the column, and writes nothing', async () => {
-        const database = await legacyDatabase('DOUBLE');
-        const store = open(database);
-        const row = await readA(store);
-        row.balance = 90;
-
-        const error = await store.saveChangesAsync().then((): null => null, (failure: Error) => failure);
-
-        expect(error).toBeInstanceOf(VersionColumnTypeError);
-        expect(error?.message).toContain(MIGRATION);
-        expect(await storedRow(database)).toEqual([{ balance: 100, version: '3' }]);
-    });
-
-    it('refuses the save in non-strict mode instead of storing 0', async () => {
-        const database = await legacyDatabase('DOUBLE');
-        const mode = await globalSqlMode(database);
-        await sql(database, "SET GLOBAL sql_mode = ''");
-
-        try {
-            const store = open(database);
-            const row = await readA(store);
-            row.balance = 90;
-
-            await expect(store.saveChangesAsync()).rejects.toThrow(VersionColumnTypeError);
-            expect(await storedRow(database)).toEqual([{ balance: 100, version: '3' }]);
-        } finally {
-            await sql(database, 'SET GLOBAL sql_mode = ?', [mode]);
-        }
     });
 
     it('accepts a checked write from the old version once the MODIFY has run', async () => {

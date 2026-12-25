@@ -1982,11 +1982,9 @@ every update is checked and no row is removed and added again. `MC_reincarnation
 - Rows from earlier releases keep their numeric version until their next write. The wrapper keeps
   the value as read, so the number still matches by equality.
 - SQLite stores text in the old numeric column, so it needs nothing.
-- PostgreSQL (and PGlite) and MySQL check the column type once per table per plugin instance,
-  before the save's transaction (`VersionColumnGuard` in `@routier/sql-plugin-core`). A numeric
-  column refuses the save with `VersionColumnTypeError`, which names the ALTER to run. This also
-  stops non-strict MySQL from silently storing `0`. Nothing migrates on its own. This is a
-  breaking change, listed in `CHANGELOG.md`.
+- PostgreSQL (and PGlite) and MySQL do not check the column type. Users convert an old numeric
+  column themselves with the ALTER listed in `CHANGELOG.md`. Nothing migrates on its own. This is
+  a breaking change.
 
 **Model:** `OptimisticConcurrency.tla` has a `FreshTokens` constant. When it is on, every write takes
 the next unused token. `MC_small`, `MC_large`, `MC_reincarnation` and `MC_unchecked` turn it on and
@@ -2003,11 +2001,9 @@ Pinned by:
   unchecked and empty-delta paths, and an old numeric row that accepts a checked write and refuses
   a stale one.
 - `core/src/utilities/cryptoId.test.ts`.
-- `plugins/sql-core/src/versionColumn.test.ts`, `plugins/postgres-core/src/tests/versionColumn.test.ts`,
-  `plugins/mysql/src/tests/versionColumn.test.ts`.
-- Old-table fixtures: `plugins/sqlite/src/tests/legacyVersionColumn.test.ts`,
-  `plugins/pglite/src/tests/legacyVersionColumn.test.ts`,
-  `tooling/e2e/src/mysqlLegacyVersionColumn.test.ts` (containers only).
+- Old-table fixtures: `plugins/sqlite/src/tests/legacyNumericVersion.test.ts` (old numeric
+  column as is), `plugins/pglite/src/tests/legacyNumericVersion.test.ts` and
+  `tooling/e2e/src/mysqlLegacyNumericVersion.test.ts` (containers only; both after the ALTER).
 - `tooling/formal/tla/OptimisticConcurrency/OptimisticConcurrency.test.ts`.
 - `datastore/src/collections/wrapperStacking.test.ts` now expects a token, not `1`.
 
