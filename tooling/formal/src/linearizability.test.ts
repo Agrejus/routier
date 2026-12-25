@@ -73,7 +73,7 @@ describe("linearize", () => {
     it("orders a read after the write it saw", () => {
         const history = [read(1, 2, 3), write(1, 0, 1)];
 
-        expect(linearize(history, register)).toEqual({ kind: "linearizable", order: [history[1], history[0]] });
+        expect(linearize(history, register)).toStrictEqual({ kind: "linearizable", order: [history[1], history[0]] });
     });
 
     it("rejects a read that misses a write answered before it started", () => {
@@ -90,7 +90,7 @@ describe("linearize", () => {
     it("treats operations that meet at one instant as overlapping", () => {
         const history = [write(1, 0, 1), read(0, 1, 2)];
 
-        expect(linearize(history, register)).toEqual({ kind: "linearizable", order: [history[1], history[0]] });
+        expect(linearize(history, register)).toStrictEqual({ kind: "linearizable", order: [history[1], history[0]] });
     });
 
     it("backtracks to find the order of two overlapping writes", () => {

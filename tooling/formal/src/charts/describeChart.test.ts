@@ -34,11 +34,41 @@ const doorAdapter = (bolts: boolean): ChartAdapter<StateOf<typeof doorChart>, Ev
 
 describeChart("a door object", doorChart, doorAdapter(true));
 
-describeChart("a door whose bolt never moves", doorChart, doorAdapter(false), { "closed -LOCK-> locked": "the jammed bolt" });
+const started: string[] = [];
+
+describeChart("a door whose bolt never moves", doorChart, {
+    ...doorAdapter(false),
+    start: () => {
+        started.push(expect.getState().currentTestName ?? "");
+        return new Door();
+    },
+}, { "closed -LOCK-> locked": "the jammed bolt" });
+
+describe("the paths describeChart registers", () => {
+    it("runs every generated path as its own test and marks the ones a known defect breaks", () => {
+        const prefix = "Door chart: a door whose bolt never moves";
+        const defect = "(known defect the jammed bolt)";
+
+        expect(started).toEqual([
+            `${prefix} closed -OPEN-> open -CLOSE-> closed -OPEN-> open`,
+            `${prefix} closed -OPEN-> open -CLOSE-> closed -LOCK-> locked ${defect}`,
+            `${prefix} closed -LOCK-> locked -KICK-> broken ${defect}`,
+            `${prefix} closed -LOCK-> locked -UNLOCK-> closed -OPEN-> open ${defect}`,
+            `${prefix} closed -LOCK-> locked -UNLOCK-> closed -LOCK-> locked ${defect}`,
+            `${prefix} closed -OPEN-> open -OPEN-> open -CLOSE-> closed`,
+            `${prefix} closed -OPEN-> open -OPEN-> open -OPEN-> open`,
+        ]);
+    });
+});
 
 describe("describeChart", () => {
     it("refuses a known defect that no generated path reaches", () => {
         expect(() => describeChart("a door", doorChart, doorAdapter(true), { "open -KICK-> broken": "#0" }))
             .toThrow("door: known defects name steps no generated path takes: open -KICK-> broken");
+    });
+
+    it("lists every known defect that no generated path reaches", () => {
+        expect(() => describeChart("a door", doorChart, doorAdapter(true), { "open -KICK-> broken": "#0", "broken -LOCK-> locked": "#1" }))
+            .toThrow("door: known defects name steps no generated path takes: open -KICK-> broken, broken -LOCK-> locked");
     });
 });
