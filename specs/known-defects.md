@@ -2736,7 +2736,27 @@ come through: `isOptional`, `isNullable`, `isKey`, `isIdentity`, `isReadonly`, `
 `s.array(s.string().optional())` is likely an optional array, and `s.array(s.string().default("x"))`
 an array whose default is `"x"`.
 
-**Found by** reading `SchemaArray` while fixing #107. Not confirmed by a run, and not pinned.
+**Found by** reading `SchemaArray` while fixing #107. Confirmed by reading: the copy is real.
+
+Most of these are reachable only from JavaScript or from code that builds modifiers by hand,
+because `s.array()` takes an item with no type-level modifiers. `tags`, `indexes`, `from`,
+`maxLength`, `dimensions`, and `isKey` through `s.string().key().tag("t").array()` are reachable
+from typed code.
+
+Nothing relied on the copy. The codegen handlers, the JSON Schema, the SQL column builders, the
+Dexie index seed and the `tooling/test-utils` generators read the item from `innerSchema`.
+
+**Fix:**
+- `SchemaArray` no longer passes its item to the `SchemaBase` constructor. An array starts with
+  every default. The item keeps all its settings on `innerSchema`.
+- One exception: `isSensitive`. A sensitive item still makes the array sensitive, so its values
+  stay hidden in logs, `.explain()`, telemetry and devtools. Dropping it would show them.
+- The explicit `foreignKeyDefinition = null` from #107 is gone; the default now covers it.
+
+Pinned by `core/src/schema/arrayItemSettings.test.ts`: each flag and value stays on the item and
+not the array, the compiled property is required, not nullable, read by its own name and not a
+key, the array's own modifiers still apply, an array with no item has every default, nested
+arrays keep settings two levels down, and sensitivity carries from the item.
 
 ## #125 — a subscribed `some` re-runs with rows, not a boolean — **OPEN** (2026-12-25)
 
@@ -2748,6 +2768,17 @@ the callback likely gets an array where it expects a boolean.
 `first` and `firstOrUndefined` shape their re-runs; `every` does since #108.
 
 **Found by** reading, while fixing #108. Not confirmed by a run, and not pinned.
+
+## #126 — `.tag().array()` keeps the item's type-level modifiers — **OPEN** (2026-12-25)
+
+`SchemaTag.array()` returns `SchemaArray<typeof this, TModifiers>`, so the array keeps the item's
+modifier names in its type. `s.string().key().tag("t").array()` is typed with `"key"`, and
+`x.computed(...).tracked().tag("t").array()` with `"computed" | "unmapped"`, which leaves it out
+of the create type. Since #120 the array keeps none of these settings at run time, so the type
+and the value disagree. `s.array()` passes `never` and is not affected.
+
+**Found by** reading, while fixing #120. Not confirmed by a run, and not pinned. No code in the
+repository uses either chain.
 
 ## Orientation for a new session
 
