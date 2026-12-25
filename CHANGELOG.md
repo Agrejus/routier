@@ -3,6 +3,28 @@
 Hand-written, one section per release, grouped by package with breaking changes first. See
 `specs/RELEASING.md` for the procedure.
 
+## Unreleased
+
+### Breaking — @routier/core, @routier/postgres-plugin-core, @routier/pglite-plugin, @routier/mysql-plugin
+
+- `ConcurrencyDbPlugin` writes a fresh 21-character random token to `__version` on every add
+  and update, made with `crypto.getRandomValues`. It used to write `1`, then `expected + 1`, so
+  a row removed and added again, or written by an unchecked update, could hold an old version
+  again and let a stale checked write through (defect #81). The runtime must provide
+  `crypto.getRandomValues`.
+- New tables get a text `__version` column. Rows in existing tables keep their numeric
+  version until their next write, and it still matches by equality.
+- SQLite needs no change. PostgreSQL and MySQL tables with a numeric `__version` column refuse
+  the save with `VersionColumnTypeError` (exported from `@routier/sql-plugin-core`) until the
+  column is converted. Run this once per table:
+  - PostgreSQL and PGlite: `ALTER TABLE "<table>" ALTER COLUMN "__version" TYPE TEXT USING "__version"::text;`
+  - MySQL: ``ALTER TABLE `<table>` MODIFY `__version` VARCHAR(255) NULL;``
+
+### Added — @routier/sql-plugin-core
+
+- `VersionColumnTypeError` and `VersionColumnGuard`, which checks the `__version` column type
+  once per table per plugin instance.
+
 ## Export CollectionDependencies (2026-11-26)
 
 Releases `@routier/datastore` 0.5.1.

@@ -95,7 +95,7 @@ describe("ConcurrencyDbPlugin under scheduled interleavings", () => {
             const attempts = (await scheduler.waitFor(Promise.all(runs))).flat();
 
             expect(attempts.every(count => count > 0)).toBe(true);
-            expect(memory.storedRows(accounts)).toEqual([{ id: "a", balance: first + second, __version: 1 + first + second }]);
+            expect(memory.storedRows(accounts)).toEqual([{ id: "a", balance: first + second, __version: expect.stringMatching(/^[A-Za-z0-9_-]{21}$/) }]);
         }));
     });
 
@@ -109,7 +109,7 @@ describe("ConcurrencyDbPlugin under scheduled interleavings", () => {
         expect(await update(writerB, 1)).toBe("conflict");
     });
 
-    it.failing("rejects a write computed from a row another store removed and added again (defect #81)", async () => {
+    it("rejects a write computed from a row another store removed and added again (defect #81)", async () => {
         const memory = await seeded();
         const [writerA, writerB] = [new ConcurrencyDbPlugin(memory), new ConcurrencyDbPlugin(memory)];
         await readBalance(writerA);
@@ -130,7 +130,7 @@ describe("ConcurrencyDbPlugin under scheduled interleavings", () => {
         expect(await update(writerA, 1)).toBe("conflict");
     });
 
-    it.failing("rejects a stale write after another store's unchecked retry wrote version 1 again (defect #81)", async () => {
+    it("rejects a stale write after another store's unchecked retry (defect #81)", async () => {
         const memory = await seeded();
         const [writerA, writerB, writerC] = [new ConcurrencyDbPlugin(memory), new ConcurrencyDbPlugin(memory), new ConcurrencyDbPlugin(memory)];
         await Promise.all([readBalance(writerA), readBalance(writerB), readBalance(writerC)]);

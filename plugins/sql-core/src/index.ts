@@ -26,3 +26,4 @@ export * from './updates';
 export * from './etags';
 export * from './joins';
 export * from './resultShape';
+export * from './versionColumn';

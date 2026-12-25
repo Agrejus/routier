@@ -1,6 +1,6 @@
 # Known defects
 
-Status: 105 of 119 fixed (#74, #77, #79, #100, #102, #104 and #105 pending test run). Open: #81, #107 to #119.
+Status: 106 of 119 fixed (#74, #77, #79, #81, #100, #102, #104 and #105 pending test run). Open: #107 to #119.
 Date: 2026-12-25
 
 Defects 1–10 came from the functional test program. #11–#13 came from the stress program
@@ -1948,7 +1948,7 @@ Pinned by `core/src/plugins/CacheDbPlugin.schedule.test.ts`: a fixed `fc.schedul
 replays the trace on the real plugin, and an `fc.scheduler` property checks that once every read
 and write has finished, a read returns what the store holds.
 
-## #81 — a version token that comes back lets a stale checked write through — **OPEN** (2026-12-11)
+## #81 — a version token that comes back lets a stale checked write through — **FIXED (pending test run)** (2026-12-25)
 
 `ConcurrencyDbPlugin` accepts an update when the stored `__version` equals the version this store
 last saw. That only proves nothing changed if a row never holds the same version twice. Two paths
@@ -1972,16 +1972,44 @@ In the second path the version also goes down (2 back to 1), so "the version onl
 **Found by the T3 model** (`tooling/formal/tla/OptimisticConcurrency`). `MC_small.cfg` passes when
 every update is checked and no row is removed and added again. `MC_reincarnation.cfg` and
 `MC_unchecked.cfg` turn each path on, and TLC finds a lost checked update in 12 and 16 steps.
-`OptimisticConcurrency.test.ts` asserts both still fail; flip them when this is fixed.
 
-**Why it is not fixed here:** the fix is a token that never repeats for a row, for example a random
-53-bit number or a per-store prefix, instead of `1` and `expected + 1`. That changes the stored value
-on every backend, and the SQLite and PostgreSQL tests that read `__version` back. It needs a design
-decision first.
+**Fix:** every add and every update writes a fresh token, so a row never holds the same token twice.
+- The token is a 21-character random string from `crypto.getRandomValues`
+  (`core/src/utilities/cryptoId.ts`). It never falls back to `Math.random`; without
+  `crypto.getRandomValues` the write throws.
+- The check is unchanged: the stored token must equal the one this store last saw.
+- The hidden `__version` property is now a string, so new SQL tables get a text column.
+- Rows from earlier releases keep their numeric version until their next write. The wrapper keeps
+  the value as read, so the number still matches by equality.
+- SQLite stores text in the old numeric column, so it needs nothing.
+- PostgreSQL (and PGlite) and MySQL check the column type once per table per plugin instance,
+  before the save's transaction (`VersionColumnGuard` in `@routier/sql-plugin-core`). A numeric
+  column refuses the save with `VersionColumnTypeError`, which names the ALTER to run. This also
+  stops non-strict MySQL from silently storing `0`. Nothing migrates on its own. This is a
+  breaking change, listed in `CHANGELOG.md`.
 
-Pinned by two `it.failing` tests in `core/src/plugins/ConcurrencyDbPlugin.schedule.test.ts`. The
-same file's `fc.scheduler` property shows the checked path is sound: two writers racing and retrying
-from a fresh read lose no increment.
+**Model:** `OptimisticConcurrency.tla` has a `FreshTokens` constant. When it is on, every write takes
+the next unused token. `MC_small`, `MC_large`, `MC_reincarnation` and `MC_unchecked` turn it on and
+should pass `NoLostCheckedUpdate`. `VersionOnlyGrows` is dropped from the two configs with remove
+and add or unchecked writes, because a random token does not grow. `MC_reused_tokens.cfg` turns it
+off and must still violate `NoLostCheckedUpdate`.
+
+Pinned by:
+- `core/src/plugins/ConcurrencyDbPlugin.schedule.test.ts`: the two `it.failing` cases are now plain
+  `it`. The `fc.scheduler` property asserts the stored token instead of a count.
+- `core/src/plugins/ConcurrencyDbPlugin.model.test.ts`: the two `it.failing` cases are now plain
+  `it`. The model checks that the stored token changes exactly when a write is accepted.
+- `core/src/plugins/ConcurrencyDbPlugin.tokens.test.ts`: fresh tokens on add and update, the
+  unchecked and empty-delta paths, and an old numeric row that accepts a checked write and refuses
+  a stale one.
+- `core/src/utilities/cryptoId.test.ts`.
+- `plugins/sql-core/src/versionColumn.test.ts`, `plugins/postgres-core/src/tests/versionColumn.test.ts`,
+  `plugins/mysql/src/tests/versionColumn.test.ts`.
+- Old-table fixtures: `plugins/sqlite/src/tests/legacyVersionColumn.test.ts`,
+  `plugins/pglite/src/tests/legacyVersionColumn.test.ts`,
+  `tooling/e2e/src/mysqlLegacyVersionColumn.test.ts` (containers only).
+- `tooling/formal/tla/OptimisticConcurrency/OptimisticConcurrency.test.ts`.
+- `datastore/src/collections/wrapperStacking.test.ts` now expects a token, not `1`.
 
 ## #82 — the in-process plugins add back a removed row on a checked update — **FIXED** (2026-12-11)
 
@@ -2262,7 +2290,8 @@ the store model on every plugin.
 
 The `fc.commands` model of `ConcurrencyDbPlugin` found #81 independently: removing and re-adding a
 row, or an unchecked write, puts the version back to 1, so a stale checked save is accepted. Both
-paths are also pinned by `it.failing` tests in `core/src/plugins/ConcurrencyDbPlugin.model.test.ts`.
+paths are pinned in `core/src/plugins/ConcurrencyDbPlugin.model.test.ts`, now as plain tests that
+should pass with the #81 fix.
 
 ## #95 — retrying dead letters replayed a change that a newer one had already replaced — **FIXED** (2026-12-11)
 

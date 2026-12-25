@@ -120,7 +120,7 @@ Each target is code with concurrent actors, retries or partial failure.
 | --- | --- | --- | --- | --- |
 | T1 | `UnsyncedQueue` | `plugins/replication/src/UnsyncedQueue.ts` | Confirming an old send never deletes a newer local edit (compare-and-delete by `revision`). A remove is never resurrected by revalidate. Confirming a change retires only older changes (`seq`). | Every change is confirmed or dead-lettered once the network recovers. |
 | T2 | Stale-while-revalidate sync | `HttpSwrDbPlugin.ts`, `conflictSettler.ts`, `adoptEtags.ts` | Revalidate never overwrites an unsynced local change. A conflict is never settled silently. | Local and remote agree once writes stop and the network recovers. |
-| T3 | Optimistic concurrency | `core/src/plugins/ConcurrencyDbPlugin.ts` | No lost update: a stale write is always rejected with `OptimisticConcurrencyError`. The version only grows. | none |
+| T3 | Optimistic concurrency | `core/src/plugins/ConcurrencyDbPlugin.ts` | No lost update: a stale write is always rejected with `OptimisticConcurrencyError`, even after a remove and re-add or an unchecked write (`FreshTokens`). The version only grows while every write is checked. | none |
 | T4 | Write batching | `core/src/plugins/BatchingDbPlugin.ts` | With `isAtomic`, a failed batch rerun applies each item exactly once. Without it, batches hold one write. | Every queued write is answered. |
 | T5 | Mirrored writes | `plugins/replication/src/PluginSyncEngine.ts` | With `after-all` acks, no caller sees success before every mirror applied. | none |
 | T6 | Cross-tab sync | `core/src/schema/communication/broadcast.ts` | Each tab sees every committed change once. | Tabs agree once writes stop. |

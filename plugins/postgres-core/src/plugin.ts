@@ -15,6 +15,7 @@ import {
 } from './utils';
 import { PostgresSqlTranslator } from './PostgresSqlTranslator';
 import { SqlPersistOperation } from './types';
+import { createPostgresVersionColumnGuard, postgresVersionColumnReader } from './versionColumn';
 import type { PostgresConnection, PostgresDriver } from './drivers/types';
 
 /**
@@ -89,6 +90,8 @@ export class PostgresDbPluginBase implements IDbPlugin {
      * cache would let two plugins over different databases serve each other's DDL.
      */
     private readonly tableCache = new Map<string, string>();
+
+    private readonly versionColumns = createPostgresVersionColumnGuard();
 
     /** Resolved once per plugin instance; see `resolveVectorSupport`. */
     private vectorProbe: Promise<PostgresVectorSupport> | null = null;
@@ -328,6 +331,7 @@ export class PostgresDbPluginBase implements IDbPlugin {
         // schema, so a save mixing all three applies all three (grouping them and executing
         // only one per group silently dropped the rest).
         const operations: PersistOperation[] = [];
+        const written: CompiledSchema<{}>[] = [];
 
         for (const [schemaId, changes] of event.operation) {
             if (!changes || changes.hasItems === false) {
@@ -335,6 +339,7 @@ export class PostgresDbPluginBase implements IDbPlugin {
             }
 
             const schema = event.schemas.get(schemaId);
+            written.push(schema);
             const persistOperations = buildFromPersistOperation(schema, changes, event.etags);
             const createTableSql = this.resolveTableCreateStatement(schema, vectors);
 
@@ -355,6 +360,7 @@ export class PostgresDbPluginBase implements IDbPlugin {
         }
 
         return this.withConnection(async connection => {
+            await this.versionColumns.verify(written, postgresVersionColumnReader(connection));
             await connection.run('BEGIN');
 
             try {
