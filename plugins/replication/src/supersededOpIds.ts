@@ -19,9 +19,9 @@ export const inheritedOpIds = (replaced: SupersedingRow | undefined, own: string
 const newestFirst = (left: SupersedingRow, right: SupersedingRow): number =>
     (right.seq ?? Number.NEGATIVE_INFINITY) - (left.seq ?? Number.NEGATIVE_INFINITY);
 
-export const supersededByWinner = (group: readonly SupersedingRow[], winner: SupersedingRow): string[] =>
+export const supersededByWinner = (group: readonly SupersedingRow[], winner: SupersedingRow, retired: readonly SupersedingRow[]): string[] =>
     boundedOpIds(
-        [...group].sort(newestFirst).flatMap(row => [row === winner ? '' : row.opId ?? '', ...decodeOpIds(row.supersededOpIds)]),
+        [...group, ...retired].sort(newestFirst).flatMap(row => [row === winner ? '' : row.opId ?? '', ...decodeOpIds(row.supersededOpIds)]),
         winner.opId
     );
 

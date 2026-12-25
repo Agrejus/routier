@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { CompiledSchema } from "@routier/core/schema";
-import { CallbackResult, Result } from "@routier/core/results";
+import { CallbackResult, Result, type ResultType } from "@routier/core/results";
 import { MemoryDataCollection } from '@routier/core/collections';
 
 // Distinct temp-file names per write, so overlapping saves never write the same temp file.
@@ -13,6 +13,8 @@ export class FileSystemDbCollection extends MemoryDataCollection {
     private loadState: 'unloaded' | 'loading' | 'loaded' | 'destroying' = 'unloaded';
     private loadWaiters: CallbackResult<never>[] = [];
     private destroyWaiters: (() => void)[] = [];
+    private savesInFlight = 0;
+    private saveSettleWaiters: (() => void)[] = [];
 
     constructor(path: string, schema: CompiledSchema<any>) {
         super(schema);
@@ -43,13 +45,24 @@ export class FileSystemDbCollection extends MemoryDataCollection {
             return;
         }
 
-        if (fs.existsSync(this.fileNameAndPath) === false) {
-            super.destroy(done);
+        const previousState = this.loadState;
+        this.loadState = 'destroying';
+
+        if (this.savesInFlight > 0) {
+            this.saveSettleWaiters.push(() => this.removeFile(previousState, done));
             return;
         }
 
-        const previousState = this.loadState;
-        this.loadState = 'destroying';
+        this.removeFile(previousState, done);
+    }
+
+    private removeFile(previousState: 'unloaded' | 'loaded', done: CallbackResult<never>) {
+        if (fs.existsSync(this.fileNameAndPath) === false) {
+            this.loadState = previousState;
+            super.destroy(done);
+            this.releaseDestroyWaiters();
+            return;
+        }
 
         fs.unlink(this.fileNameAndPath, (error) => {
             if (error && error.code !== 'ENOENT') {
@@ -62,6 +75,19 @@ export class FileSystemDbCollection extends MemoryDataCollection {
 
             this.releaseDestroyWaiters();
         });
+    }
+
+    private settleSave(done: CallbackResult<never>, result: ResultType<never>) {
+        this.savesInFlight -= 1;
+        done(result);
+
+        if (this.savesInFlight > 0) {
+            return;
+        }
+
+        for (const waiter of this.saveSettleWaiters.splice(0, this.saveSettleWaiters.length)) {
+            waiter();
+        }
     }
 
     private releaseDestroyWaiters() {
@@ -136,11 +162,6 @@ export class FileSystemDbCollection extends MemoryDataCollection {
     }
 
     override save(done: CallbackResult<never>) {
-
-        // Adds-only persists skip load() as an optimization, so the first save must merge
-        // what is already on disk before writing — this.records alone would replace the
-        // whole file with just the new adds. Later saves see loadState === 'loaded' and the
-        // shared in-memory view is already the whole collection.
         if (this.loadState !== 'loaded') {
             this.load(loadResult => {
                 if (loadResult.ok === Result.ERROR) {
@@ -155,46 +176,38 @@ export class FileSystemDbCollection extends MemoryDataCollection {
 
         const stringifiedData = JSON.stringify(this.records, null, 2);
         const dir = path.dirname(this.fileNameAndPath);
+        const settle = (result: ResultType<never>) => this.settleSave(done, result);
+
+        this.savesInFlight += 1;
 
         fs.mkdir(dir, { recursive: true }, (mkdirError) => {
             if (mkdirError) {
-                done(Result.error(mkdirError));
+                settle(Result.error(mkdirError));
                 return;
             }
 
-            // Write-to-temp then rename: rename is atomic on POSIX, so a reader (or a
-            // crash) sees the old file or the new one, never a torn write. Overlapping
-            // saves each rename a complete snapshot; the later one is a superset because
-            // both stringified the same shared collection after their own mutation.
             const temporaryPath = `${this.fileNameAndPath}.${process.pid}.${++temporaryFileCounter}.tmp`;
 
-            // Written through an explicit handle so the contents can be flushed before the
-            // rename. `writeFile` alone only guarantees the bytes reached the OS page cache:
-            // the rename is atomic with respect to READERS, but a power loss can still land
-            // the new name over an empty or partial file. `fsync` first makes the rename
-            // atomic with respect to CRASHES as well.
             fs.open(temporaryPath, 'w', (openError, fd) => {
                 if (openError) {
-                    done(Result.error(openError));
+                    settle(Result.error(openError));
                     return;
                 }
 
                 const finish = (error: NodeJS.ErrnoException | null) => {
                     fs.close(fd, () => {
                         if (error) {
-                            // Leave no half-written temp file behind; a failed save should
-                            // not accumulate debris next to the real one.
-                            fs.unlink(temporaryPath, () => done(Result.error(error)));
+                            fs.unlink(temporaryPath, () => settle(Result.error(error)));
                             return;
                         }
 
                         fs.rename(temporaryPath, this.fileNameAndPath, (renameError) => {
                             if (renameError) {
-                                done(Result.error(renameError));
+                                settle(Result.error(renameError));
                                 return;
                             }
 
-                            done(Result.success());
+                            settle(Result.success());
                         });
                     });
                 };

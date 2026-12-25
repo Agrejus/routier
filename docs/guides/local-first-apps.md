@@ -170,7 +170,7 @@ The default POST body is:
 }
 ```
 
-Updates contain key fields plus changed fields. When the schema declares an `.etag()`, an update also carries the etag the edit was based on, so the server can refuse a stale edit with `409`; it should apply the changed fields onto its stored row. Operation-ID arrays are parallel to the corresponding operation arrays. `supersededOpIds` appears only when a change replaces an older one that was not confirmed. It holds up to 64 IDs per change. Record them as seen in the same transaction that applies the request. A server may ignore `meta`, but replay safety is stronger when it deduplicates these IDs.
+Updates contain key fields plus changed fields. When the schema declares an `.etag()`, an update also carries the etag the edit was based on, so the server can refuse a stale edit with `409`; it should apply the changed fields onto its stored row. Operation-ID arrays are parallel to the corresponding operation arrays. `supersededOpIds` appears only when a change replaces an older one that was not confirmed, including one the client gave up on as a dead letter. It holds up to 64 IDs per change. Record them as seen in the same transaction that applies the request. A server may ignore `meta`, but replay safety is stronger when it deduplicates these IDs.
 
 Return canonical saved entities when the server assigns IDs, versions, normalized values, or timestamps, then adapt them with `translatePersistResponse`.
 

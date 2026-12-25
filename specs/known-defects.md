@@ -1,6 +1,6 @@
 # Known defects
 
-Status: 118 of 126 fixed (#74, #77, #79, #81, #100, #102, #104, #105, #107 to #110, #112 to #118 and #120 pending test run). Open: #111, #119, #121 to #126.
+Status: 122 of 126 fixed (26 fixes from this round pending test run). Open: #121 to #124.
 Date: 2026-12-25
 
 Defects 1–10 came from the functional test program. #11–#13 came from the stress program
@@ -1815,7 +1815,7 @@ destroying the collection.
 - A second destroy asked during a destroy waits for the first, then runs.
 - If the unlink fails, the collection goes back to the state it had and keeps its rows.
 
-A destroy while a save is already writing is not covered; see #111.
+A destroy while a save is already writing was not covered; #111 fixes it.
 
 Pinned by:
 - `plugins/file-system/src/tests/destroyDuringLoad.test.ts`: the former `it.failing`, plus tests
@@ -2638,7 +2638,7 @@ in `examples/from-docs/`) says `s.date().identity()` and `s.boolean().identity()
 date, boolean, object and array as not offering it. No test: these snippets have no imports and
 nothing type-checks them, and no page includes this one.
 
-## #111 — destroying a file-system collection while a save is writing brings the file back — **OPEN** (2026-12-25)
+## #111 — destroying a file-system collection while a save is writing brings the file back — **FIXED (pending test run)** (2026-12-25)
 
 `FileSystemDbCollection.save` writes a temp file and then renames it over the collection file.
 `destroy` does not wait for that write. If `destroy` unlinks the file while a save is between its
@@ -2648,7 +2648,22 @@ before the destroy. The next load reads them.
 Not reachable through `FileSystemPlugin.destroy`, which waits for writes in flight (#75) and drops
 the registry entry. The same wait-for-writes idea would work inside the collection.
 
-**Found by** reading, while fixing #74. Not confirmed by a run, and not pinned.
+**Found by** reading, while fixing #74. Not confirmed by a run.
+
+**Fix:** `FileSystemDbCollection` now counts the saves in flight.
+- A destroy enters the `destroying` state at once, then waits until every save in flight has
+  answered. Only then does it check for the file and unlink it.
+- A save or load asked during that wait goes through `load`, so it waits for the destroy and
+  reads afresh, as in #74.
+- A failed save still lets the waiting destroy run.
+- #74's paths are unchanged: a destroy during a read waits for the read, and a failed unlink
+  restores the earlier state.
+
+Pinned by `plugins/file-system/src/tests/destroyDuringSave.test.ts`: the file does not come
+back, a fresh load ends empty, the save answers before the destroy, a file the save created is
+removed, two saves in flight are both waited for, a failed save still lets the destroy run, a
+load during the wait ends empty, and a save asked during a destroy runs after it, writes no
+destroyed rows, writes rows added later, and can be destroyed again.
 
 ## #112 — an `add()` made while a save is in flight is never saved — **FIXED (pending test run)** (2026-12-25)
 
@@ -2804,7 +2819,7 @@ again during it; another entity marked during the save; an entity marked only be
 The pins for #112 to #118 lived in `editDuringSave.siblings.test.ts`. Each moved to its own
 test file, and that file is gone.
 
-## #119 — a late request for a dead-lettered change can undo the change that retired it — **OPEN** (2026-12-25)
+## #119 — a late request for a dead-lettered change can undo the change that retired it — **FIXED (pending test run)** (2026-12-25)
 
 A sibling of #100. A flush times out while its request is still on the way. The retry of the same
 change is then refused, so the row is dead-lettered. A newer change of another kind for the same
@@ -2816,7 +2831,38 @@ It needs a server that refuses a change once and then accepts the same change. T
 check it: no config turns on both `StaleDelivery` and rejects with `LocalKeepsIntent`. A fix could
 also list the opIds of the dead rows a confirmed change retires.
 
-**Found by** reading, while fixing #100. Not confirmed by a run, and not pinned.
+**Found by** reading, while fixing #100. Not confirmed by a run.
+
+**Fix:** a flushed change now also lists the dead rows it will retire.
+- `getUnsyncedEntitiesForFlush` keeps the entity's dead rows aside. A dead row is listed when
+  confirming the change would retire it: same collection and row, and a seq at or below the
+  change's. A dead row with no seq counts as oldest, as before.
+- The dead row's opId and its own superseded list join the change's `supersededOpIds`. The dead
+  row is still not sent and is not part of the unit's rows.
+- The 64 bound applies to the whole list, newest first. The wire format is unchanged, and a
+  change that retires no dead row sends the same body as before.
+- The server guide says the list can include a dead-lettered change.
+
+**Model:** `UnsyncedQueue.tla` has a `CoverDead` constant. With `Supersede` and `CoverDead` on, a
+unit also covers the dead rows its confirm retires. Every existing config sets it on.
+`MC_stale_dead.cfg` turns on stale delivery and one reject and should pass.
+`MC_stale_dead_unfixed.cfg` turns `CoverDead` off and should violate `LocalKeepsIntent`.
+Neither has been run.
+
+Pinned by:
+- `plugins/replication/src/UnsyncedQueue.deadSuperseded.test.ts`: the dead row is listed, with its
+  own list, newest first among pending rows, and not sent; a dead row newer than the change,
+  of another row or of another collection is not listed; a legacy dead row with no seq is
+  listed, one with no opId is not; only dead rows means no unit; the dead row is still retired
+  on confirm; the 64 bound holds with dead rows.
+- `plugins/replication/src/supersededOpIds.test.ts`: the `supersededByWinner` cases with retired
+  rows.
+- `plugins/replication/src/HttpSwrDbPlugin.deadLetters.test.ts`: the add that retires a
+  dead-lettered remove sends its opId in `meta.supersededOpIds`, and a plain add sends none.
+- `tooling/formal/src/trace/unsyncedQueue.trace.test.ts`: the late request for the dead remove
+  is dropped and the add stays.
+- `tooling/formal/tla/UnsyncedQueue/UnsyncedQueue.test.ts`: `MC_stale_dead.cfg` passes,
+  `MC_stale_dead_unfixed.cfg` is violated.
 
 ## #120 — an array takes its item's other settings — **FIXED (pending test run)** (2026-12-25)
 
@@ -2849,7 +2895,7 @@ not the array, the compiled property is required, not nullable, read by its own 
 key, the array's own modifiers still apply, an array with no item has every default, nested
 arrays keep settings two levels down, and sensitivity carries from the item.
 
-## #125 — a subscribed `some` re-runs with rows, not a boolean — **OPEN** (2026-12-25)
+## #125 — a subscribed `some` re-runs with rows, not a boolean — **FIXED (pending test run)** (2026-12-25)
 
 `some` shapes its first result into a boolean, but it subscribes with the raw callback:
 `this.subscribeQuery<boolean>(d)` in `SelectionQueryable.ts`. A re-run returns the matching rows
@@ -2858,9 +2904,19 @@ the callback likely gets an array where it expects a boolean.
 
 `first` and `firstOrUndefined` shape their re-runs; `every` does since #108.
 
-**Found by** reading, while fixing #108. Not confirmed by a run, and not pinned.
+**Found by** reading, while fixing #108. Not confirmed by a run.
 
-## #126 — `.tag().array()` keeps the item's type-level modifiers — **OPEN** (2026-12-25)
+**Fix:** `some` now shapes its re-runs like `every` does since #108. One function turns the rows
+into `true` or `false`, or passes an error on. The first query and the subscription both call it.
+The subscription still goes through the #79 gate, and the re-run still has `take(1)` and the
+filter.
+
+Pinned by `datastore/src/data-access/subscribedSome.test.ts`: a re-run after a save calls back
+with `true`, not rows; true when a row matches; false for an empty collection; a re-run with no
+filter, after a removal, and with params; no re-run after unsubscribe; a failed read calls back
+with the error; and an unsubscribed `some` still runs once.
+
+## #126 — `.tag().array()` keeps the item's type-level modifiers — **FIXED (pending test run)** (2026-12-25)
 
 `SchemaTag.array()` returns `SchemaArray<typeof this, TModifiers>`, so the array keeps the item's
 modifier names in its type. `s.string().key().tag("t").array()` is typed with `"key"`, and
@@ -2868,8 +2924,23 @@ modifier names in its type. `s.string().key().tag("t").array()` is typed with `"
 of the create type. Since #120 the array keeps none of these settings at run time, so the type
 and the value disagree. `s.array()` passes `never` and is not affected.
 
-**Found by** reading, while fixing #120. Not confirmed by a run, and not pinned. No code in the
-repository uses either chain.
+**Found by** reading, while fixing #120. Not confirmed by a run. No code in the repository uses
+either chain.
+
+**Fix:** `SchemaTag.array()` now returns `SchemaArray<typeof this, never>`, like `s.array()`. The
+array's type starts with no modifiers, as its value does. The item keeps its own modifiers in the
+array's item type. The array's own modifiers, such as `.optional()` after `.array()`, still apply.
+A computed, tracked item has the modifier `"computed"` (tracking drops `"unmapped"`), so before the
+fix the array was left out of the create type; now it is required there, as at run time.
+
+This is a type-only change. Code that relied on such an array being typed as a key, or being left
+out of the create type, no longer compiles. Nothing in the repository does.
+
+Pinned by `core/type-tests/taggedArrayModifiers.ts` (checked by `npm run tsc` in `core`): a
+keyed and a plain tagged array have no modifiers, the item keeps `"key"`, an array's own
+`.optional()` applies, the keyed array is a required `string[]`, and the computed tracked array is
+in the create type and required there. A strict type check against core's source passes with the
+fix and fails four assertions without it.
 
 ## #121 — a second save started while one is in flight sends the first save's adds again — **OPEN** (2026-12-25)
 

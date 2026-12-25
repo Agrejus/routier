@@ -192,34 +192,33 @@ export class SelectionQueryable<Root extends {}, Shape, U, E extends boolean = f
 
         const restore = this.request.queryOptions.snapshot();
 
-        // Need to set the filter before we take one
         this._setQueryExpression({
             doneOrSelector: doneOrExpression,
             done,
             paramsOrDone
         })
 
-        this.request.queryOptions.add("take", 1); // ensure we only select 1 record
+        this.request.queryOptions.add("take", 1);
 
-        const shaper = (r: Shape[]) => r.length > 0;
-        const gate = createSubscriptionGate();
-
-        this._query<P, boolean>({
-            doneOrSelector: doneOrExpression,
-            done,
-            paramsOrDone
-        }, (d, r) => {
+        const shape = (d: CallbackResult<boolean>, r: ResultType<Shape[]>) => {
 
             if (r.ok === Result.ERROR) {
                 d(r);
                 return;
             }
 
-            d(Result.success(shaper(r.data)))
-        }, gate);
+            d(Result.success(r.data.length > 0));
+        };
+        const gate = createSubscriptionGate();
+
+        this._query<P, boolean>({
+            doneOrSelector: doneOrExpression,
+            done,
+            paramsOrDone
+        }, shape, gate);
 
         const d = this.deliver<boolean>(done != null ? done : paramsOrDone != null ? paramsOrDone as CallbackResult<boolean> : doneOrExpression as CallbackResult<boolean>);
-        const subscription = this.subscribeQuery<boolean>(d);
+        const subscription = this.subscribeQuery<Shape[]>((r) => shape(d, r));
 
         restore();
         return gate.close(subscription) as U;

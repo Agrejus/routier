@@ -50,7 +50,7 @@ export class SchemaTag<T extends any, TModifiers extends SchemaModifiers> extend
     }
 
     array() {
-        return new SchemaArray<typeof this, TModifiers>(this as unknown as SchemaArray<typeof this, TModifiers>);
+        return new SchemaArray<typeof this, never>(this as unknown as SchemaArray<typeof this, never>);
     }
 
     index(...indexes: string[]) {

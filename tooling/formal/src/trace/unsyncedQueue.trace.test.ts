@@ -142,4 +142,15 @@ describe("UnsyncedQueue trace checking", () => {
 
         expect([result.verdict.kind, world.serverValue("e1"), world.localValue("e1")]).toEqual(["passed", ABSENT, ABSENT]);
     }, TLC_TIMEOUT_MS);
+
+    it("drops a late request for a dead-lettered remove after the add that retired it (defect #119)", async () => {
+        const world = await record({
+            start: PRESENT,
+            ops: [write(0, "remove"), step("flush"), step("timeout"), step("settle"), step("flush"), step("reject"), step("settle"), write(0, "add"), step("flush"), deliver(1), step("settle"), deliver(0), step("revalidate")],
+        }, true);
+
+        const result = await check([world.trace()]);
+
+        expect([result.verdict.kind, world.serverValue("e1"), world.localValue("e1")]).toEqual(["passed", 2, 2]);
+    }, TLC_TIMEOUT_MS);
 });

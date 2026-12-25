@@ -134,6 +134,11 @@ function isRetiredBy(confirmedSeqByEntity: Map<string, number>, row: UnsyncedQue
     return confirmedSeq != null && (row.seq ?? Number.NEGATIVE_INFINITY) <= confirmedSeq;
 }
 
+function retiredRows(confirmed: UnsyncedQueueRow[], candidates: UnsyncedQueueRow[]): UnsyncedQueueRow[] {
+    const confirmedSeqByEntity = newestSeqByEntity(confirmed);
+    return candidates.filter((row) => isRetiredBy(confirmedSeqByEntity, row));
+}
+
 /** One coalesced per-entity change: the unit of flush isolation and dead-lettering. */
 export interface UnsyncedFlushUnit {
     /** Every queue row this unit settles (winner + superseded rows). */
@@ -456,11 +461,13 @@ export class UnsyncedQueue {
     getUnsyncedEntitiesForFlush(collectionName: string): Promise<UnsyncedFlushPayload> {
         return this.allRows().then((rows) => {
             const byEntity = new Map<string, UnsyncedQueueRow[]>();
+            const deadByEntity = new Map<string, UnsyncedQueueRow[]>();
             for (const row of rows) {
-                if (row.collectionName !== collectionName || isDead(row)) continue;
-                const group = byEntity.get(row.recordIds) ?? [];
+                if (row.collectionName !== collectionName) continue;
+                const target = isDead(row) ? deadByEntity : byEntity;
+                const group = target.get(row.recordIds) ?? [];
                 group.push(row);
-                byEntity.set(row.recordIds, group);
+                target.set(row.recordIds, group);
             }
 
             const payload: UnsyncedFlushPayload = {
@@ -480,7 +487,8 @@ export class UnsyncedQueue {
                 }
 
                 const { kind, entity, payload: wirePayload, base, winner } = coalesced;
-                const unit: UnsyncedFlushUnit = { rows: group, kind, entity, payload: wirePayload, opId: winner.opId ?? null, supersededOpIds: supersededByWinner(group, winner), base };
+                const retiredDead = retiredRows(group, deadByEntity.get(winner.recordIds) ?? []);
+                const unit: UnsyncedFlushUnit = { rows: group, kind, entity, payload: wirePayload, opId: winner.opId ?? null, supersededOpIds: supersededByWinner(group, winner, retiredDead), base };
                 payload.units.push(unit);
                 payload.rows.push(...group);
 
