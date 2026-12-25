@@ -14,18 +14,20 @@ import { clearRemovedValues } from "./clearRemovedValues";
 import { keepPendingEdits, pendingPaths, rootOf, sameValue, SentPaths, sentPathsOf, valueAtKey, withCurrentRoots } from "./editsDuringSave";
 import { partitionSent, settleUnsavedRows, UnsavedRow } from "./settledChanges";
 
+const noSentPaths: SentPaths = new Map();
 
-/**
- * Marks a tracked entity clean after its changes have been persisted.
- *
- * The accumulated edits are dropped in place rather than by replacing `__tracking__`:
- * the change-tracking proxy's `set` trap ignores writes to `__tracking__` itself (see
- * `createChangeTracker` in core/src/schema/SchemaDefinition.ts), so assigning a fresh
- * object through the proxy would silently do nothing. `isPaused` is left alone — whether
- * tracking is paused is a property of the current operation, not of the save.
- */
+function trackingOfEntity(entity: {}) {
+    return (entity as unknown as ChangeTrackedEntity<{}>).__tracking__;
+}
+
+function isEditedSince(entity: {}, sent: SentPaths) {
+    const tracking = trackingOfEntity(entity);
+
+    return tracking?.isDirty === true && pendingPaths(tracking.raw ?? entity, sent, tracking.changes).length > 0;
+}
+
 function markPersisted(entity: {}) {
-    const tracking = (entity as unknown as ChangeTrackedEntity<{}>).__tracking__;
+    const tracking = trackingOfEntity(entity);
 
     if (tracking == null) {
         return;
@@ -83,6 +85,11 @@ type SentUpdate<TEntity extends {}> = {
     key: IdType;
     paths: SentPaths;
     snapshot: { hash: string; entity: InferType<TEntity> } | undefined;
+};
+
+type SentAdditions<TEntity extends {}> = {
+    entities: readonly InferCreateType<TEntity>[];
+    paths: ReadonlyMap<InferCreateType<TEntity>, SentPaths>;
 };
 
 const PLAIN_PRIMITIVE_TYPES = new Set<SchemaTypes>([SchemaTypes.String, SchemaTypes.Number, SchemaTypes.Boolean]);
@@ -144,7 +151,7 @@ export class ChangeTracker<TEntity extends {}> {
     private unsavedSlots: UnsavedRow<InferCreateType<TEntity>>[] = [];
 
     private readonly sentEdits = new WeakMap<object, SentUpdate<TEntity>>();
-    private readonly sentAdditions = new WeakMap<object, readonly InferCreateType<TEntity>[]>();
+    private readonly sentAdditions = new WeakMap<object, SentAdditions<TEntity>>();
     private readonly sentRemovals = new WeakMap<object, readonly InferType<TEntity>[]>();
     private readonly sentImmutableUpdates = new WeakMap<object, { key: IdType; update: PendingUpdate<TEntity> }>();
 
@@ -333,6 +340,7 @@ export class ChangeTracker<TEntity extends {}> {
 
     mergeChanges(changes: SchemaPersistResult<TEntity>, sent: SchemaPersistChanges<TEntity>) {
         const { updates, adds } = changes;
+        const sentAdditions = this.sentAdditions.get(sent.adds);
         const { settled: removals, remaining } = partitionSent(this.removals, this.sentRemovals.get(sent.removes) ?? []);
         const result: {
             updates: InferType<TEntity>[],
@@ -391,17 +399,21 @@ Canonical Documents: ${JSON.stringify([...this.canonicalAttachments.entries()], 
 Plugin Document: ${JSON.stringify(add, null, 2)}`
             });
 
-            // Let's only map Ids and identities
-            this.schema.merge(found, deserializedAdd); // merge needs to map children appropriately
-            markPersisted(found);
-
-            result.adds[i] = this.schema.clone(found as InferType<TEntity>);
-
             const id = this.schema.getId(add);
+            const sentPaths = sentAdditions?.paths.get(found) ?? noSentPaths;
+            const edited = isEditedSince(found, sentPaths);
 
-            // Set here, if we never save we should never attach
-            // notModified: it was just added, so there is nothing pending for it.
+            if (edited === false) {
+                this.schema.merge(found, deserializedAdd);
+                markPersisted(found);
+                result.adds[i] = this.schema.clone(found as InferType<TEntity>);
+            }
+
             this.attach(id, found as InferType<TEntity>, "notModified");
+
+            if (edited) {
+                result.adds[i] = this.mergeTracked(this.canonicalAttachments.get(id), deserializedAdd, { key: id, paths: sentPaths, snapshot: undefined });
+            }
 
             // `found` is the generation the merge just gave the assigned identity to, so it
             // is the only one a later `update()` can resolve by id. Point the slot at it and
@@ -438,7 +450,7 @@ Plugin Document: ${JSON.stringify(add, null, 2)}`
     }
 
     private settleAdditions(sentAdds: readonly InferCreateType<TEntity>[]) {
-        const kept = this.additions.size === 0 ? [] : partitionSent(this.additions.values(), this.sentAdditions.get(sentAdds) ?? []).remaining;
+        const kept = this.additions.size === 0 ? [] : partitionSent(this.additions.values(), this.sentAdditions.get(sentAdds)?.entities ?? []).remaining;
 
         if (kept.length !== this.additions.size) {
             this.additions.clear();
@@ -1228,12 +1240,19 @@ Plugin Document: ${JSON.stringify(add, null, 2)}`
 
         const result: InferCreateType<TEntity>[] = new Array(size);
         const sent = this.additions.values();
+        const paths = new Map<InferCreateType<TEntity>, SentPaths>();
 
         for (let index = 0; index < sent.length; index++) {
-            result[index] = this.schema.preprocess(sent[index]) as InferCreateType<TEntity>;
+            const entity = sent[index];
+            const tracking = trackingOfEntity(entity);
+            result[index] = this.schema.preprocess(entity) as InferCreateType<TEntity>;
+
+            if (tracking?.isDirty === true) {
+                paths.set(entity, sentPathsOf(tracking.raw ?? entity, tracking.changes));
+            }
         }
 
-        this.sentAdditions.set(result, sent);
+        this.sentAdditions.set(result, { entities: sent, paths });
 
         return result;
     }

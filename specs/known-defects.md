@@ -2734,14 +2734,28 @@ Pinned by:
   from before the save; another property, a nested property, an array push.
 - The `valueAtKey` cases in `editsDuringSave.test.ts`.
 
-## #117 — an edit to a row whose `add()` is in flight is lost — **OPEN** (2026-12-25)
+## #117 — an edit to a row whose `add()` is in flight is lost — **FIXED (pending test run)** (2026-12-25)
 
 For an add, `mergeChanges` merges the returned row into the entity and calls `markPersisted`.
 An edit made after the save took its changes is overwritten and dropped. The #77 fix covers
 updates only.
 
-**Found by** reading, while fixing #77. Pinned by `it.failing` in
-`editDuringSave.siblings.test.ts`.
+**Found by** reading, while fixing #77.
+
+**Fix:** this covers proxy collections, the pinned case.
+- `prepareAdditions` records the value of each changed path of an addition that was already
+  edited before the save, the same record #77 keeps for updates.
+- For each returned add, `mergeChanges` checks for a path changed since the save, with #77's
+  `pendingPaths`. With none, the merge is the same as before.
+- With one, the row is attached and merged the way #77 merges an update: each pending path
+  keeps its value, its `original` is the stored value, and the row stays dirty.
+- Subscribers get the stored row.
+
+Pinned by `datastore/src/change-tracking/editDuringAdd.test.ts`: the former `it.failing`, now
+`it`; the held add stores the value it sent; one pending update; `previous` is the stored value;
+the next save stores it and goes clean; a failed save; set back to the sent value; a nested
+property; an array push; an add edited before the save, with nothing after, another property
+after, and the same property again.
 
 ## #118 — a `markDirty()` call made while a save is in flight is dropped — **OPEN** (2026-12-25)
 
