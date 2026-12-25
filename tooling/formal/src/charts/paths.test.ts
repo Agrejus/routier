@@ -1,6 +1,21 @@
 import { describe, expect, it } from "@jest/globals";
 import { chartPaths, describePath, shortestPathsTo, uncoveredTransitions, unreachableStates } from "./paths";
+import { defineChart } from "./chart";
 import { doorChart, islandChart } from "./fixtures";
+
+const twoWayChart = defineChart({
+    id: "two-way",
+    title: "Two way",
+    code: "tooling/formal/src/charts/paths.test.ts",
+    initial: "idle",
+    states: ["idle", "busy", "done"],
+    transitions: [
+        ["done", "PING", "idle"],
+        ["idle", "POKE", "busy"],
+        ["idle", "PING", "busy"],
+        ["busy", "FINISH", "done"],
+    ],
+});
 
 describe("shortestPathsTo", () => {
     it("reaches the initial state with no steps", () => {
@@ -9,6 +24,10 @@ describe("shortestPathsTo", () => {
 
     it("takes the fewest transitions to each state", () => {
         expect(shortestPathsTo(doorChart).get("broken")).toEqual([["closed", "LOCK", "locked"], ["locked", "KICK", "broken"]]);
+    });
+
+    it("keeps the event the shortest path took when two events lead to the same state", () => {
+        expect(shortestPathsTo(twoWayChart).get("busy")).toEqual([["idle", "PING", "busy"]]);
     });
 
     it("has no path to a state nothing leads to", () => {

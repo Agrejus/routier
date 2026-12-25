@@ -66,4 +66,28 @@ describe("parseTlcOutput", () => {
     it("reports silence as a failure", () => {
         expect(parseTlcOutput("")).toEqual({ kind: "failed", reason: "TLC ended without a verdict" });
     });
+
+    it("reads a trace from output with Windows line endings", () => {
+        const output = ["Error: Invariant Safe is violated.", "Error: The behavior up to this point is:", "State 1: x = 1", "", "12 states generated"].join("\r\n");
+        expect(parseTlcOutput(output)).toEqual({ kind: "violated", property: "Safe", trace: ["State 1: x = 1\r"] });
+    });
+
+    it("reads a trace that opens the output", () => {
+        const output = ["Error: The behavior up to this point is:", "State 1: x = 1", "2 states generated", "Error: Invariant Safe is violated."].join("\n");
+        expect(parseTlcOutput(output)).toEqual({ kind: "violated", property: "Safe", trace: ["State 1: x = 1"] });
+    });
+
+    it("ends the trace at the summary that follows it, not one printed before it", () => {
+        const output = ["3 states generated", "Error: Invariant Safe is violated.", "Error: The behavior up to this point is:", "State 1: x = 1"].join("\n");
+        expect(parseTlcOutput(output)).toEqual({ kind: "violated", property: "Safe", trace: ["State 1: x = 1"] });
+    });
+
+    it("keeps a trace line that mentions generated states mid-line", () => {
+        const output = ["Error: Invariant Safe is violated.", "Error: The behavior up to this point is:", "msg = \"2 states generated\"", "19 states generated"].join("\n");
+        expect(parseTlcOutput(output)).toEqual({ kind: "violated", property: "Safe", trace: ["msg = \"2 states generated\""] });
+    });
+
+    it("reports the first error line as the failure reason", () => {
+        expect(parseTlcOutput("Starting\nError: Missing module Foo\nmore")).toEqual({ kind: "failed", reason: "Error: Missing module Foo" });
+    });
 });

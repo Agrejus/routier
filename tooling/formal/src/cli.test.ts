@@ -13,6 +13,14 @@ describe("parseCliArgs", () => {
         expect(parseCliArgs(["Cache", "--size", "large", "Queue"])).toEqual({ size: "large", models: ["Cache", "Queue"] });
     });
 
+    it("reads a size given first", () => {
+        expect(parseCliArgs(["--size", "large", "Cache"])).toEqual({ size: "large", models: ["Cache"] });
+    });
+
+    it("keeps a model named first when no size is given", () => {
+        expect(parseCliArgs(["Cache"])).toEqual({ size: "small", models: ["Cache"] });
+    });
+
     it.each([[["--size", "huge"]], [["--size"]]])("rejects %j", args => {
         expect(() => parseCliArgs(args)).toThrow("--size must be small or large");
     });
