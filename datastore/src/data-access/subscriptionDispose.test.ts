@@ -60,6 +60,8 @@ const terminals: [string, Terminal][] = [
     ['firstOrUndefined with a filter', (live, onResult) => live.firstOrUndefined(r => r.name === 'first', onResult)],
     ['some', (live, onResult) => live.some(onResult)],
     ['some with a filter', (live, onResult) => live.some(r => r.name === 'first', onResult)],
+    ['every', (live, onResult) => live.every(r => r.score >= 0, onResult)],
+    ['every with params', (live, onResult) => live.every(([r, p]) => r.score >= p.least, { least: 0 }, onResult)],
     ['count', (live, onResult) => live.count(onResult)],
     ['distinct', (live, onResult) => live.map(r => r.name).distinct(onResult)],
     ['toGroup', (live, onResult) => live.toGroup(r => r.name, onResult)],

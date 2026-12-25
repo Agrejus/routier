@@ -1908,9 +1908,9 @@ gate. The unsubscribe the terminal returns shuts the gate, then stops the subscr
 are still gated by `DataBridge.subscribe`, as since #78. One live query used for two terminals
 keeps two gates, so stopping one does not stop the other.
 
-Covers `toArray`, `first`, `firstOrUndefined`, `some`, `count`, `distinct`, `toGroup`, `min`,
-`max` and `sum`. `every` and `remove` return no unsubscribe, so nothing can close their gate; see
-#108 and #109.
+Covers `toArray`, `first`, `firstOrUndefined`, `some`, `every`, `count`, `distinct`, `toGroup`,
+`min`, `max` and `sum`. `every` joined the list with #108. `remove` returns no unsubscribe, so
+nothing can close its gate; see #109.
 
 Pinned by:
 - `datastore/src/data-access/subscriptionDispose.test.ts`: the former `it.failing`, now run for
@@ -2584,13 +2584,26 @@ Pinned by `core/src/schema/foreignKeyModifiers.test.ts`: the foreign key through
 `default()`, `from()` and `tag()`, chains of them, number keys, a tracked computed, no foreign key
 on plain properties, and arrays that never take the item's foreign key.
 
-## #108 — a subscribed `every` returns no unsubscribe and never re-runs — **OPEN** (2026-12-25)
+## #108 — a subscribed `every` returns no unsubscribe and never re-runs — **FIXED (pending test run)** (2026-12-25)
 
 `subscribe().every(...)` returns `undefined`, not an unsubscribe function. `every` returns what
 `_query` returns, and `_query` returns nothing (`SelectionQueryable.ts`). It also never calls
 `subscribeQuery`, so the result is not live: it runs once and does not re-run on change.
 
-**Found by** reading, while fixing #79. Not confirmed by a run, and not pinned.
+**Found by** reading, while fixing #79. Not confirmed by a run.
+
+**Fix:** `every` now works like `some`. It opens a gate, runs the first query through it, and
+subscribes. Both the first result and each re-run are checked against the condition, so a re-run
+calls back with a boolean too. It returns the gate's unsubscribe. Without `subscribe()` it still
+runs once.
+
+Pinned by:
+- `datastore/src/data-access/subscribedEvery.test.ts`: returns a function, true when all rows
+  match, false when one does not, true for no rows, re-runs after a save (with and without
+  params), stops after unsubscribe, a double unsubscribe is safe, a failed read calls back with
+  the error, and an unsubscribed `every` still runs once.
+- `datastore/src/data-access/subscriptionDispose.test.ts`: `every` and `every` with params added
+  to the #79 terminal table.
 
 ## #109 — a subscribed `remove` starts a subscription nobody can stop — **OPEN** (2026-12-25)
 
@@ -2713,6 +2726,17 @@ come through: `isOptional`, `isNullable`, `isKey`, `isIdentity`, `isReadonly`, `
 an array whose default is `"x"`.
 
 **Found by** reading `SchemaArray` while fixing #107. Not confirmed by a run, and not pinned.
+
+## #125 — a subscribed `some` re-runs with rows, not a boolean — **OPEN** (2026-12-25)
+
+`some` shapes its first result into a boolean, but it subscribes with the raw callback:
+`this.subscribeQuery<boolean>(d)` in `SelectionQueryable.ts`. A re-run returns the matching rows
+(at most one, from `take(1)`), and nothing turns them into `true` or `false`. So after a change
+the callback likely gets an array where it expects a boolean.
+
+`first` and `firstOrUndefined` shape their re-runs; `every` does since #108.
+
+**Found by** reading, while fixing #108. Not confirmed by a run, and not pinned.
 
 ## Orientation for a new session
 
