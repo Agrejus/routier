@@ -1,6 +1,6 @@
 # Known defects
 
-Status: 122 of 126 fixed (26 fixes from this round pending test run). Open: #121 to #124.
+Status: 122 of 126 fixed (24 fixes from this round pending test run). Open: #121 to #124.
 Date: 2026-12-25
 
 Defects 1–10 came from the functional test program. #11–#13 came from the stress program
