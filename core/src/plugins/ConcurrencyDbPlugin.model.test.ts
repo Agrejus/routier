@@ -20,6 +20,8 @@ type Account = InferType<typeof accounts>;
 
 type StoredAccount = Account & { readonly version: number };
 
+type StoredRow = Account & { readonly token: string };
+
 type SaveOutcome = { readonly kind: 'saved' } | { readonly kind: 'conflict'; readonly conflicts: string[] };
 
 const schemas = new SchemaCollection();
@@ -47,15 +49,15 @@ class SharedMemoryPlugin extends EphemeralDataPlugin {
         return created;
     }
 
-    stored(): StoredAccount[] {
-        const rows: StoredAccount[] = [];
+    stored(): StoredRow[] {
+        const rows: StoredRow[] = [];
 
         for (const record of this.resolveCollection(accounts).values()) {
             const { id, balance } = record;
-            const version = record[ConcurrencyDbPlugin.VERSION_COLUMN];
+            const token = record[ConcurrencyDbPlugin.VERSION_COLUMN];
 
-            if (typeof id === 'string' && typeof balance === 'number' && typeof version === 'number') {
-                rows.push({ id, balance, version });
+            if (typeof id === 'string' && typeof balance === 'number' && typeof token === 'string') {
+                rows.push({ id, balance, token });
             }
         }
 
@@ -164,7 +166,14 @@ class ConcurrencyModel {
     }
 }
 
-type ConcurrencySystem = { readonly backend: SharedMemoryPlugin; readonly clients: readonly [Client, Client] };
+type TokenAtVersion = { readonly version: number; readonly token: string };
+
+type ConcurrencySystem = {
+    readonly backend: SharedMemoryPlugin;
+    readonly clients: readonly [Client, Client];
+    readonly tokens: Map<string, TokenAtVersion>;
+    readonly seenTokens: Set<string>;
+};
 
 type ConcurrencyCommand = fc.AsyncCommand<ConcurrencyModel, ConcurrencySystem>;
 
@@ -180,7 +189,23 @@ const pickId = (known: ReadonlySet<string>, pick: number): string => {
 };
 
 const expectBackendMatches = (model: ConcurrencyModel, system: ConcurrencySystem) => {
-    expect(system.backend.stored()).toEqual([...model.rows.values()].sort(byId));
+    const stored = system.backend.stored();
+
+    expect(stored.map(({ id, balance }) => ({ id, balance }))).toEqual([...model.rows.values()].sort(byId).map(({ id, balance }) => ({ id, balance })));
+
+    for (const row of stored) {
+        const version = model.rows.get(row.id)?.version ?? 0;
+        const known = system.tokens.get(row.id);
+
+        if (known?.version === version) {
+            expect(row.token).toBe(known.token);
+            continue;
+        }
+
+        expect(system.seenTokens.has(row.token)).toBe(false);
+        system.seenTokens.add(row.token);
+        system.tokens.set(row.id, { version, token: row.token });
+    }
 };
 
 class ReadCommand implements ConcurrencyCommand {
@@ -292,14 +317,14 @@ describe('ConcurrencyDbPlugin model', () => {
             const [first, second] = clientsOver(backend);
 
             await expect(first.add(seed)).resolves.toEqual({ kind: 'saved' });
-            const real: ConcurrencySystem = { backend, clients: [first, second] };
+            const real: ConcurrencySystem = { backend, clients: [first, second], tokens: new Map(), seenTokens: new Set() };
 
             await fc.asyncModelRun(() => ({ model: new ConcurrencyModel(seed), real }), commands);
         }));
     }, (fc.readConfigureGlobal().numRuns ?? 100) * 1_000);
 });
 
-describe('defect #81: a version token that restarts at 1 accepts a stale save', () => {
+describe('defect #81: a version token that comes back would accept a stale save', () => {
     const seeded = async () => {
         const backend = new SharedMemoryPlugin();
         const clients = clientsOver(backend);
@@ -308,7 +333,7 @@ describe('defect #81: a version token that restarts at 1 accepts a stale save', 
         return { backend, clients };
     };
 
-    it.failing('rejects a save read before the row was removed and added again', async () => {
+    it('rejects a save read before the row was removed and added again', async () => {
         const { clients: [writer, stale] } = await seeded();
         await writer.remove('a');
         await writer.add([{ id: 'a', balance: 5 }]);
@@ -318,7 +343,7 @@ describe('defect #81: a version token that restarts at 1 accepts a stale save', 
         await expect(stale.save()).resolves.toEqual({ kind: 'conflict', conflicts: ['a'] });
     });
 
-    it.failing('rejects a save read before two later writes, one of them a retry without a re-read', async () => {
+    it('rejects a save read before two later writes, one of them a retry without a re-read', async () => {
         const { clients: [stale, winner, retrier] } = await seeded();
         winner.pending.set('a', 200);
         await winner.save();

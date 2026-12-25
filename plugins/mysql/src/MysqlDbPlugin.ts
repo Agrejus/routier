@@ -6,6 +6,7 @@ import { CallbackResult, PluginEventCallbackPartialResult, PluginEventCallbackRe
 import { BulkPersistResult } from '@routier/core/collections';
 import { CompiledSchema, SchemaId } from '@routier/core/schema';
 import { assertIsNotNull, OptimisticConcurrencyError, UnknownRecord } from '@routier/core';
+import { createMysqlVersionColumnGuard, mysqlVersionColumnReader } from './versionColumn';
 
 export interface MysqlDbPluginConfig {
     host?: string;
@@ -70,6 +71,7 @@ export class MysqlDbPlugin implements IDbPlugin {
 
     private pool: Pool;
     private tableCache: Record<string, string> = {};
+    private readonly versionColumns = createMysqlVersionColumnGuard();
 
     /**
      * See `IDbPlugin.databaseName`. Host, port and database rather than the bare name,
@@ -275,14 +277,18 @@ export class MysqlDbPlugin implements IDbPlugin {
             // been written and started an untracked one, so a later failure rolled back
             // nothing — the partial save was already durable. Table creation is idempotent
             // and independent of the batch's data, so it belongs outside.
+            const written: CompiledSchema<{}>[] = [];
+
             for (const [schemaId, changes] of event.operation) {
                 if (!changes || changes.hasItems === false) {
                     continue;
                 }
 
                 await ensureTable(schemaId, compiledSchemaToMysqlTable(event.schemas.get(schemaId)!));
+                written.push(event.schemas.get(schemaId));
             }
 
+            await this.versionColumns.verify(written, mysqlVersionColumnReader(connection));
             await connection.beginTransaction();
 
             /** Storage-side column list — one column per root property, like the DDL. */

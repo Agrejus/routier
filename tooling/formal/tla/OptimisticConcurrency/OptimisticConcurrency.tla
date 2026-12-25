@@ -1,11 +1,12 @@
 ---- MODULE OptimisticConcurrency ----
 EXTENDS Naturals
 
-CONSTANTS Stores, MaxWrites, UncheckedWrites, Reincarnation
+CONSTANTS Stores, MaxWrites, UncheckedWrites, Reincarnation, FreshTokens
 
 ASSUME MaxWrites \in Nat
 ASSUME UncheckedWrites \in BOOLEAN
 ASSUME Reincarnation \in BOOLEAN
+ASSUME FreshTokens \in BOOLEAN
 
 None == 0
 
@@ -65,10 +66,18 @@ Send(s, kind, expected, newVersion) ==
                                           version |-> newVersion, content |-> nextContent, basis |-> basis[s]]]
     /\ UNCHANGED <<exists, content, version, observed, basis, reading, snapshot, lost, shrank>>
 
+FreshToken == nextContent
+
+UpdateToken(s) ==
+    IF FreshTokens THEN FreshToken
+    ELSE IF observed[s] # None THEN observed[s] + 1 ELSE 1
+
+AddToken == IF FreshTokens THEN FreshToken ELSE 1
+
 UpdateStart(s) ==
     /\ basis[s] # None
     /\ observed[s] # None \/ UncheckedWrites
-    /\ Send(s, "update", observed[s], IF observed[s] # None THEN observed[s] + 1 ELSE 1)
+    /\ Send(s, "update", observed[s], UpdateToken(s))
 
 RemoveStart(s) ==
     /\ Reincarnation
@@ -78,7 +87,7 @@ RemoveStart(s) ==
 AddStart(s) ==
     /\ Reincarnation
     /\ basis[s] = None
-    /\ Send(s, "add", None, 1)
+    /\ Send(s, "add", None, AddToken)
 
 Outcome(s, phase) == writing' = [writing EXCEPT ![s].phase = phase]
 

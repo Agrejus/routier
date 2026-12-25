@@ -29,9 +29,14 @@ class Bank extends DataStore {
 Nothing on the schema, nothing on the collection builder, nothing on the entity. The
 plugin maintains a hidden `__version` column in the same tables/records as the data:
 
-- **Add** → the row's token starts at 1.
-- **Update** → applied ONLY IF the stored token still equals the version this store last
-  observed for the row (from a query or a persist echo); bumped on success.
+- **Add** → the row gets a fresh token: a 21-character random string from
+  `crypto.getRandomValues`.
+- **Update** → applied ONLY IF the stored token still equals the token this store last
+  observed for the row (from a query or a persist echo). Every update writes a new fresh
+  token, so a row never holds the same token twice. A row removed and added again, or
+  written by an unchecked update, cannot match an old read (defect #81).
+- **Rows from earlier releases** keep their numeric version until their next write. The
+  number still matches by equality, and the write replaces it with a token.
 - **Lost the race** → `saveChangesAsync()` rejects with `OptimisticConcurrencyError`
   (exported from `@routier/core`), carrying `collectionName` and `conflicts` (row ids).
   Recovery: re-read (which re-arms the observation), reapply the intent, save again.
@@ -85,9 +90,20 @@ The conditional check is performed by the INNER plugin via the
 ## Limits, stated
 
 - **Existing SQL tables** created before adopting the wrapper lack the column; new tables
-  get it from the augmented DDL automatically. Migration: `ALTER TABLE ... ADD COLUMN
-  "__version"` (number type for the engine). A lazy-ALTER on column-missing errors, like
-  the lazy CREATE TABLE pattern, is the natural future improvement.
+  get it from the augmented DDL automatically as text. Migration: `ALTER TABLE ... ADD
+  COLUMN "__version"` with the engine's text type. A lazy-ALTER on column-missing errors,
+  like the lazy CREATE TABLE pattern, is the natural future improvement.
+- **Numeric `__version` columns from earlier releases.** SQLite stores the new text tokens
+  in the old column as is. PostgreSQL and MySQL check the column type once per table per
+  plugin instance, before the save's transaction. A numeric column refuses the save with
+  `VersionColumnTypeError` (from `@routier/sql-plugin-core`), which names the statement to
+  run once:
+  - PostgreSQL: `ALTER TABLE "t" ALTER COLUMN "__version" TYPE TEXT USING "__version"::text;`
+  - MySQL: ``ALTER TABLE `t` MODIFY `__version` VARCHAR(255) NULL;``
+
+  Nothing migrates on its own: the ALTER rewrites the table under a lock, and on MySQL DDL
+  commits any open transaction. The check also stops non-strict MySQL from silently
+  storing `0` for every token.
 - **Cross-store entities**: observations live in the wrapper instance, so an entity
   attached into a DIFFERENT store has no expected value there until that store reads it.
 - **A failed save applies nothing and KEEPS the pending intent** — queued adds/removals
