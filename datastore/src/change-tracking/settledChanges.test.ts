@@ -35,7 +35,7 @@ describe('partitionSent', () => {
 });
 
 describe('settleUnsavedRows', () => {
-    const slot = (current: { id: string }, state: UnsavedRow<{ id: string }>['state'] = 'pending'): UnsavedRow<{ id: string }> => ({ current, state });
+    const slot = (current: { id: string }, state: UnsavedRow<{ id: string }>['state'] = 'pending'): UnsavedRow<{ id: string }> => ({ current, state, sending: undefined });
 
     it('discards every pending slot when nothing is kept', () => {
         const slots = [slot(first), slot(second)];
@@ -64,6 +64,20 @@ describe('settleUnsavedRows', () => {
 
         expect(settleUnsavedRows([discarded], new Set([first]))).toEqual([]);
         expect(discarded.state).toBe('discarded');
+    });
+
+    it('keeps a pending slot whose kept row is the one it is sending', () => {
+        const sending = { ...slot({ id: 'later' }), sending: first };
+
+        expect(settleUnsavedRows([sending], new Set([first]))).toEqual([sending]);
+        expect(sending.state).toBe('pending');
+    });
+
+    it('discards a sending slot whose sent row is not kept', () => {
+        const sending = { ...slot(second), sending: first };
+
+        expect(settleUnsavedRows([sending], new Set([second]))).toEqual([]);
+        expect(sending.state).toBe('discarded');
     });
 
     it('returns nothing for no slots', () => {

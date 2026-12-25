@@ -21,6 +21,7 @@ import { assertIsNotNull } from '@routier/core';
 import { inspectStore } from './inspection/inspectStore';
 import { QueryLog } from './inspection/QueryLog';
 import type { StoreInspection } from './inspection/types';
+import { SaveLifecycle } from './saveLifecycle';
 
 /**
  * Removes the datastore-internal `previous` values from every update in a save.
@@ -95,6 +96,7 @@ export class DataStore implements Disposable {
         this.collectionPipelines = {
             prepareChanges: new TrampolinePipeline<PartialResultType<BulkPersistChanges>>(),
             afterPersist: new TrampolinePipeline<PartialResultType<{ changes: BulkPersistChanges, result: BulkPersistResult }>>(),
+            saves: new SaveLifecycle(),
         };
     }
 
@@ -385,7 +387,13 @@ export class DataStore implements Disposable {
             // `BulkPersistChanges`, which is what makes the index commit with the documents.
             this._fullTextSearches.apply(preparedChangesResult.data);
 
-            this.onSavePreparedChanges(preparedChangesResult.data, done);
+            const changes = preparedChangesResult.data;
+            this.collectionPipelines.saves.sending(changes);
+
+            this.onSavePreparedChanges(changes, result => {
+                this.collectionPipelines.saves.settled(changes);
+                done(result);
+            });
         });
     }
 

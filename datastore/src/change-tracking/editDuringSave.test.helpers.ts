@@ -2,7 +2,7 @@ import { afterEach } from '@jest/globals';
 import type { BulkPersistResult } from '@routier/core/collections';
 import type { DbPluginBulkPersistEvent } from '@routier/core/plugins';
 import { PluginEventResult, type PluginEventCallbackPartialResult } from '@routier/core/results';
-import { s, type CompiledSchema, type InferType } from '@routier/core/schema';
+import { s, type CompiledSchema, type InferType, type SchemaId } from '@routier/core/schema';
 import { uuid } from '@routier/core/utilities';
 import { MemoryPlugin } from '@routier/memory-plugin';
 import { DataStore } from '../DataStore';
@@ -13,6 +13,11 @@ export const heldItemSchema = s.define('editDuringSaveHeldItems', {
     nickname: s.string().optional(),
     address: s.object({ city: s.string(), zip: s.string() }),
     tags: s.array(s.string()),
+}).compile();
+
+export const identityItemSchema = s.define('editDuringSaveHeldIdentityItems', {
+    id: s.string().key().identity(),
+    name: s.string(),
 }).compile();
 
 export type HeldItemRoot = typeof heldItemSchema extends CompiledSchema<infer T> ? T : never;
@@ -84,11 +89,34 @@ const keep = <TStore extends DataStore>(store: TStore): TStore => {
     return store;
 };
 
+const heldPlugin = () => new HeldSaves(`edit-during-save-held-${uuid(8)}`);
+
 const openPlugin = () => {
-    const plugin = new HeldSaves(`edit-during-save-held-${uuid(8)}`);
+    const plugin = heldPlugin();
 
     return { plugin, reader: keep(new HeldItemStore(plugin)) };
 };
+
+export const openWith = <TStore extends DataStore>(create: (plugin: HeldSaves) => TStore) => {
+    const plugin = heldPlugin();
+
+    return { plugin, reader: keep(create(plugin)), store: keep(create(plugin)) };
+};
+
+export const openDiff = () => {
+    const { plugin, reader } = openPlugin();
+
+    return { plugin, reader, store: keep(new HeldDiffStore(plugin)) };
+};
+
+export const openImmutable = () => {
+    const { plugin, reader } = openPlugin();
+
+    return { plugin, reader, store: keep(new HeldImmutableStore(plugin)) };
+};
+
+export const heldAddCount = (plugin: HeldSaves, index: number, schemaId: SchemaId) =>
+    plugin.held[index]?.event.operation.get(schemaId)?.adds.length ?? 0;
 
 export const openProxy = () => {
     const { plugin, reader } = openPlugin();
@@ -175,3 +203,6 @@ export const pendingCounts = async (store: DataStore) => {
 
     return { adds: changes?.adds.length ?? 0, updates: changes?.updates.length ?? 0, removes: changes?.removes.length ?? 0 };
 };
+
+export const heldTags = (plugin: HeldSaves, index: number) =>
+    [...(plugin.held[index]?.event.operation.get(heldItemSchema.id)?.tags.values() ?? [])];

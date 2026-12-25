@@ -54,7 +54,10 @@ export class UnknownKeyAdditions<T extends {}> implements IAdditions<T> {
     }
 
     set(entity: InferCreateType<T>) {
-        const hash = this.schema.hash(entity, HashType.Object);
+        this.setUnder(this.schema.hash(entity, HashType.Object), entity);
+    }
+
+    private setUnder(hash: IdType, entity: InferCreateType<T>) {
         const bucket = this.data.get(hash);
 
         if (bucket == null) {
@@ -99,14 +102,16 @@ export class UnknownKeyAdditions<T extends {}> implements IAdditions<T> {
      * writes back still land in the caller's objects. Rows that are equal in content share a
      * bucket exactly as they did before, which is what keeps defect #23 fixed.
      */
-    reindex(): void {
-        const entities = this.values();
+    reindex(isPinned: (entity: InferCreateType<T>) => boolean): void {
+        const buckets = [...this.data.entries()];
 
         this.data.clear();
         this.count = 0;
 
-        for (let i = 0, length = entities.length; i < length; i++) {
-            this.set(entities[i]);
+        for (const [hash, bucket] of buckets) {
+            for (const entity of bucket) {
+                this.setUnder(isPinned(entity) ? hash : this.schema.hash(entity, HashType.Object), entity);
+            }
         }
     }
 

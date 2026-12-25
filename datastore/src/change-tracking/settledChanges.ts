@@ -1,6 +1,7 @@
 export type UnsavedRow<TRow> = {
     current: TRow;
     state: "pending" | "saved" | "discarded";
+    sending: TRow | undefined;
 };
 
 export const partitionSent = <T>(items: readonly T[], sent: readonly T[]) => {
@@ -27,7 +28,7 @@ export const settleUnsavedRows = <TRow>(slots: readonly UnsavedRow<TRow>[], kept
             continue;
         }
 
-        if (kept.has(slot.current)) {
+        if (kept.has(slot.sending ?? slot.current)) {
             stillPending.push(slot);
         } else {
             slot.state = "discarded";
