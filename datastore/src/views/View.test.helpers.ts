@@ -127,7 +127,11 @@ export class RecordingPlugin implements IDbPlugin {
             return;
         }
         if (this.emptyResults) {
-            done(PluginEventResult.success(event.id, new BulkPersistResult()));
+            const empty = new BulkPersistResult();
+            for (const schemaId of event.operation.keys()) {
+                empty.resolve(schemaId);
+            }
+            done(PluginEventResult.success(event.id, empty));
             return;
         }
         this.inner.bulkPersist(event, done);

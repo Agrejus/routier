@@ -98,6 +98,15 @@ describe("View compute", () => {
         expect(await store.hasChangesAsync()).toBe(true);
     });
 
+    it("resolves without a value once the rows are tracked", async () => {
+        const { feeds, store } = open();
+        const computed = store.mirror.computeAsync();
+
+        feeds.mirror.emit([{ id: "r", label: "a" }]);
+
+        expect(await computed).toBeUndefined();
+    });
+
     it("tracks nothing when the view cannot be read", async () => {
         const { plugin, feeds, store } = open();
         plugin.failQueries = true;
