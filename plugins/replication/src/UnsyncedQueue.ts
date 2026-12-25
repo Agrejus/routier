@@ -27,6 +27,7 @@ import { Result } from '@routier/core/results';
 import { logger, uuid, uuidv4 } from '@routier/core/utilities';
 import { mergeUpdatePayloads } from './swrUtils';
 import { KeyedMutex } from './httpUtils';
+import { inheritedOpIds, supersededByWinner } from './supersededOpIds';
 
 const UNSYNCED_COLLECTION_NAME = '_routier_unsynced' as const;
 const ROW_ID_DELIMITER = '\u0000';
@@ -56,6 +57,7 @@ export type QueuedChange = {
     opId?: string;
     /** Enqueue order, stamped at enqueue; confirming this change retires older ones. */
     seq?: number;
+    supersededOpIds?: string[];
     /**
      * For updates: the trimmed body to send (key fields + changed fields). `null`/absent means
      * send the whole entity. Computed by the caller, which has the schema and the delta.
@@ -102,6 +104,7 @@ const unsyncedQueueSchema = s
         payloadJson: s.string().optional(),
         /** For updates: JSON of the changed fields' values before the first queued edit. Never sent. */
         baseJson: s.string().optional(),
+        supersededOpIds: s.string().optional(),
     })
     .compile();
 
@@ -141,6 +144,7 @@ export interface UnsyncedFlushUnit {
     /** What actually goes in the request body — trimmed for updates, the entity otherwise. */
     payload: unknown;
     opId: string | null;
+    supersededOpIds: string[];
     /** The changed fields' values before the edit, for a conflict resolver. Empty when unknown. */
     base: Record<string, unknown>;
 }
@@ -476,7 +480,7 @@ export class UnsyncedQueue {
                 }
 
                 const { kind, entity, payload: wirePayload, base, winner } = coalesced;
-                const unit: UnsyncedFlushUnit = { rows: group, kind, entity, payload: wirePayload, opId: winner.opId ?? null, base };
+                const unit: UnsyncedFlushUnit = { rows: group, kind, entity, payload: wirePayload, opId: winner.opId ?? null, supersededOpIds: supersededByWinner(group, winner), base };
                 payload.units.push(unit);
                 payload.rows.push(...group);
 
@@ -638,9 +642,9 @@ export class UnsyncedQueue {
         replacements?: UnsyncedQueueRow[];
     }): Promise<void> {
         const { collectionName, adds, removeRowIds, replacements = [] } = op;
-        const existingIds = adds.length === 0
-            ? new Set<string>()
-            : new Set((await this.allRows()).map((row) => row.id));
+        const existingById = adds.length === 0
+            ? new Map<string, UnsyncedQueueRow>()
+            : new Map((await this.allRows()).map((row) => [row.id, row]));
 
         // Keep only the newest candidate for a repeated (collection, kind, entity) key in this
         // call. Durable stores reject duplicate inserts even when an in-memory store upserts.
@@ -660,14 +664,15 @@ export class UnsyncedQueue {
                 seq: add.seq,
                 payloadJson: add.payloadJson,
                 baseJson: add.baseJson,
+                supersededOpIds: inheritedOpIds(existingById.get(id), add.opId),
             });
         }
         const candidates = [...candidatesById.values()];
 
         const operation = new BulkPersistChanges();
         const changes = operation.resolve(unsyncedQueueSchema.id);
-        changes.adds = candidates.filter((row) => !existingIds.has(row.id)) as never[];
-        const overwritten = candidates.filter((row) => existingIds.has(row.id));
+        changes.adds = candidates.filter((row) => !existingById.has(row.id)) as never[];
+        const overwritten = candidates.filter((row) => existingById.has(row.id));
         // Replacements (dead-letter, attempt bumps) and re-enqueues go out as UPDATES, not adds.
         //
         // They used to ride as adds, which worked only because MemoryDataCollection.add is an

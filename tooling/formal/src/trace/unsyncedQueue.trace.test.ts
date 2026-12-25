@@ -121,7 +121,7 @@ describe("UnsyncedQueue trace checking", () => {
         expect(result.verdict).toMatchObject({ kind: "violated", property: "Error: Deadlock reached." });
     }, TLC_TIMEOUT_MS);
 
-    it("shows a timed-out request landing late and undoing a newer edit", async () => {
+    it("drops a timed-out request that lands after the newer edit that superseded it", async () => {
         const world = await record({
             start: PRESENT,
             ops: [write(0, "update"), step("flush"), step("timeout"), step("settle"), write(0, "update"), step("flush"), deliver(1), step("settle"), deliver(0), step("revalidate")],
@@ -129,6 +129,17 @@ describe("UnsyncedQueue trace checking", () => {
 
         const result = await check([world.trace()]);
 
-        expect([result.verdict.kind, world.serverValue("e1"), world.localValue("e1")]).toEqual(["passed", 1, 1]);
+        expect([result.verdict.kind, world.serverValue("e1"), world.localValue("e1")]).toEqual(["passed", 2, 2]);
+    }, TLC_TIMEOUT_MS);
+
+    it("drops a timed-out update that lands after a remove of the same row", async () => {
+        const world = await record({
+            start: PRESENT,
+            ops: [write(0, "update"), step("flush"), step("timeout"), step("settle"), write(0, "remove"), step("flush"), deliver(1), step("settle"), deliver(0), step("revalidate")],
+        }, true);
+
+        const result = await check([world.trace()]);
+
+        expect([result.verdict.kind, world.serverValue("e1"), world.localValue("e1")]).toEqual(["passed", ABSENT, ABSENT]);
     }, TLC_TIMEOUT_MS);
 });

@@ -2336,7 +2336,7 @@ Pinned by `HttpSwrDbPlugin.races.test.ts` for `serverWins` and `clientWins`.
 
 ---
 
-## #100 — a timed-out write that lands late can undo a newer one — **OPEN** (2026-12-11)
+## #100 — a timed-out write that lands late can undo a newer one — **FIXED (pending test run)** (2026-12-25)
 
 Found by the TLA+ model of the unsynced queue (`MC_stale.cfg`) and reproduced against the real
 queue by trace checking and against `tooling/sync-server` by fault injection.
@@ -2347,14 +2347,38 @@ never been seen, so the server applies it too. An edit is reverted, or a removed
 and the next revalidate copies the server's state into the local store. Every caller was told
 their writes succeeded.
 
-**Why open:** opId dedupe cannot catch this. The server never saw the old opId, and the client
-cannot recall a request. A fix needs the wire protocol to order writes per row, for example by
-sending the enqueue `seq` or the opIds a change supersedes in `meta`, so the server drops an older
-write that arrives after a newer one. That is a protocol change for the owner to decide.
+**Fix:** each change tells the server which older changes it replaces.
+- A queue row has a new optional column, `supersededOpIds`. A row written before it existed
+  loads as before and supersedes nothing.
+- When a newer change replaces a queued row of the same kind, the new row keeps the old row's opId
+  and the old row's own list.
+- When a flush coalesces an entity's rows into one change, that change also lists the opIds of the
+  other rows. The list never includes the change's own opId.
+- The POST body carries the union as `meta.supersededOpIds`. It is left out when empty, so the
+  body is byte-for-byte the same as before for every change that replaces nothing.
+- The write batcher (`mergeBodies`) unions the lists of the bodies it merges.
+- `tooling/sync-server` marks every superseded opId as seen before it applies the body, so the
+  late request is deduped as a replay.
+- Each row keeps at most the newest 64 superseded opIds (`SUPERSEDED_OP_ID_LIMIT`), about 2.3 KB.
+  A request older than 64 replaced edits of one row can still land late.
+- `seq` is not sent: it is a per-process counter, so it cannot order two tabs' writes.
+- A server that ignores the field works as before, the defect included. The server guide and the
+  replication README describe the field.
 
-Pinned by `tooling/formal/tla/UnsyncedQueue/UnsyncedQueue.test.ts` (`MC_stale.cfg` must be
-violated), a trace scenario in `tooling/formal/src/trace/unsyncedQueue.trace.test.ts`, and an
-`it.failing` case in `plugins/replication/src/faults.test.ts`.
+**Model:** `UnsyncedQueue.tla` has a `Supersede` constant. Rows and units carry a `covers` set,
+an enqueue inherits it from the row it replaces, and the server adds it to `seen`.
+`MC_stale.cfg` turns it on and should pass. `MC_stale_unfixed.cfg` turns it off and must still
+violate `LocalKeepsIntent`.
+
+Pinned by:
+- `plugins/replication/src/faults.test.ts`: the `it.failing` case is now a plain `it`.
+- `tooling/formal/tla/UnsyncedQueue/UnsyncedQueue.test.ts`: `MC_stale.cfg` passes,
+  `MC_stale_unfixed.cfg` is violated.
+- `tooling/formal/src/trace/unsyncedQueue.trace.test.ts`: the late request is dropped after a newer
+  update and after a remove.
+- `plugins/replication/src/UnsyncedQueue.superseded.test.ts`, `supersededOpIds.test.ts`,
+  `httpUtils.batcher.test.ts`, the `bodyForUnits` cases in `queuedWrites.test.ts`, and the
+  superseded cases in `tooling/sync-server/src/server.test.ts`.
 
 ---
 
@@ -2541,6 +2565,20 @@ Not reachable through `FileSystemPlugin.destroy`, which waits for writes in flig
 the registry entry. The same wait-for-writes idea would work inside the collection.
 
 **Found by** reading, while fixing #74. Not confirmed by a run, and not pinned.
+
+## #119 — a late request for a dead-lettered change can undo the change that retired it — **OPEN** (2026-12-25)
+
+A sibling of #100. A flush times out while its request is still on the way. The retry of the same
+change is then refused, so the row is dead-lettered. A newer change of another kind for the same
+row (for example an add after a refused remove) is confirmed and retires the dead row. The flush
+leaves dead rows out, so the newer change does not list the dead row's opId as superseded. When
+the first request lands, the server has not seen its opId and applies it.
+
+It needs a server that refuses a change once and then accepts the same change. The model does not
+check it: no config turns on both `StaleDelivery` and rejects with `LocalKeepsIntent`. A fix could
+also list the opIds of the dead rows a confirmed change retires.
+
+**Found by** reading, while fixing #100. Not confirmed by a run, and not pinned.
 
 ## Orientation for a new session
 

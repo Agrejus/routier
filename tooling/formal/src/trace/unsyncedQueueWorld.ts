@@ -8,6 +8,7 @@ import {
     type UnsyncedQueueRow,
     type UnsyncedQueueStep,
 } from "../../../../plugins/replication/src/UnsyncedQueue";
+import { decodeOpIds } from "../../../../plugins/replication/src/supersededOpIds";
 import { tla, type TlaValue } from "./tlaValue";
 
 export const ENTITIES = ["e1", "e2", "e3"] as const;
@@ -21,7 +22,7 @@ export type QueueOp =
     | { readonly op: "deliver" | "deliverDup" | "dropRequest"; readonly pick: number }
     | { readonly op: "flush" | "reject" | "dropResponse" | "timeout" | "settle" | "revalidate" | "revive" };
 
-type SentUnit = { readonly ent: Entity; readonly kind: QueuedChangeKind; readonly opId: string; readonly value: number };
+type SentUnit = { readonly ent: Entity; readonly kind: QueuedChangeKind; readonly opId: string; readonly covers: readonly string[]; readonly value: number };
 type Message = { readonly req: number; readonly units: readonly SentUnit[] };
 type Flight = { readonly req: number; readonly rows: UnsyncedQueueRow[] };
 type Response = "none" | "ok" | "fail" | "rejected";
@@ -72,6 +73,7 @@ export class UnsyncedQueueWorld {
     private readonly server: Map<Entity, number>;
     private readonly seen = new Set<string>();
     private readonly modelSeqs = new Map<number, number>();
+    private readonly opSeqs = new Map<string, number>();
     private readonly events: TlaValue[] = [];
     private net: Message[] = [];
     private flight: Flight | null = null;
@@ -176,12 +178,27 @@ export class UnsyncedQueueWorld {
         return next;
     }
 
+    private opSeq(opId: string): number {
+        const seq = this.opSeqs.get(opId);
+        if (seq === undefined) {
+            throw new Error(`a superseded opId ${opId} belongs to no row seen`);
+        }
+        return seq;
+    }
+
+    private coversValue(opIds: readonly string[]): TlaValue {
+        return tla.set(opIds.map(opId => tla.int(this.opSeq(opId))));
+    }
+
     private rowValue(row: UnsyncedQueueRow): TlaValue {
+        const seq = this.modelSeq(row.seq);
+        this.opSeqs.set(row.opId ?? "", seq);
         return tla.record({
             ent: tla.str(entityOfIds(row.recordIds)),
             kind: tla.str(kindOf(row)),
-            seq: tla.int(this.modelSeq(row.seq)),
+            seq: tla.int(seq),
             dead: tla.bool(row.status === "dead"),
+            covers: this.coversValue(decodeOpIds(row.supersededOpIds)),
         });
     }
 
@@ -212,6 +229,7 @@ export class UnsyncedQueueWorld {
                 ent: tla.str(unit.ent),
                 kind: tla.str(unit.kind),
                 op: tla.int(this.modelSeq(payload.rows.find(row => row.opId === unit.opId)?.seq)),
+                covers: this.coversValue(unit.covers),
             }))),
         });
     }
@@ -222,7 +240,7 @@ export class UnsyncedQueueWorld {
         if (!rows.some(row => row.opId === opId)) {
             throw new Error(`the unit for ${item.id} carries an opId no row has`);
         }
-        return { ent: item.id, kind: unit.kind, opId, value: item.v };
+        return { ent: item.id, kind: unit.kind, opId, covers: unit.supersededOpIds, value: item.v };
     }
 
     private isCurrent(message: Message): boolean {
@@ -236,6 +254,9 @@ export class UnsyncedQueueWorld {
     }
 
     private deliverTo(message: Message): void {
+        for (const opId of message.units.flatMap(unit => unit.covers)) {
+            this.seen.add(opId);
+        }
         for (const unit of message.units) {
             if (this.seen.has(unit.opId)) {
                 continue;

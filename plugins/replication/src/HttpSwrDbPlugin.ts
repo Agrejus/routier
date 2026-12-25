@@ -34,6 +34,7 @@ import { runWithOnError, statusOf, type ActionKit, type Settlement } from './req
 import { emitEvent, type SwrRequestError, type SyncEvent, type SyncHooks } from './syncHooks';
 import { baseOf, createConflictSettler, isConflictResponse, sameKeys, type ConflictHandlingOptions, type ResolvedRow } from './conflictSettler';
 import { queryByKeys } from './keyQuery';
+import { supersededMeta } from './supersededOpIds';
 
 /** What a sync moved. Returned by `syncNow()` and reported as the `synced` event. */
 export type SyncOutcome = DeliveryOutcome;
@@ -544,7 +545,7 @@ export class HttpSwrDbPlugin implements IDbPlugin {
         }
 
         const changes = new SchemaPersistChanges<Record<string, unknown>>();
-        const queued: QueuedChange[] = units.map((unit) => ({ kind: unit.kind, entity: unit.entity, opId: unit.opId ?? undefined }));
+        const queued: QueuedChange[] = units.map((unit) => ({ kind: unit.kind, entity: unit.entity, opId: unit.opId ?? undefined, supersededOpIds: unit.supersededOpIds }));
 
         for (const unit of units) {
             if (unit.kind === 'add') {
@@ -1232,7 +1233,10 @@ export class HttpSwrDbPlugin implements IDbPlugin {
             adds,
             updates: updates.map((u) => buildUpdatePayload(schemaRecord, u.entity, u.delta) ?? u.entity),
             removes,
-            meta: { opIds: { adds: opIdsOf('add'), updates: opIdsOf('update'), removes: opIdsOf('remove') } },
+            meta: {
+                opIds: { adds: opIdsOf('add'), updates: opIdsOf('update'), removes: opIdsOf('remove') },
+                ...supersededMeta(queuedChanges.flatMap((c) => c.supersededOpIds ?? [])),
+            },
         });
     }
 
