@@ -1815,7 +1815,7 @@ destroying the collection.
 - A second destroy asked during a destroy waits for the first, then runs.
 - If the unlink fails, the collection goes back to the state it had and keeps its rows.
 
-A destroy while a save is already writing is not covered; see #111.
+A destroy while a save is already writing was not covered; #111 fixes it.
 
 Pinned by:
 - `plugins/file-system/src/tests/destroyDuringLoad.test.ts`: the former `it.failing`, plus tests
@@ -2638,7 +2638,7 @@ in `examples/from-docs/`) says `s.date().identity()` and `s.boolean().identity()
 date, boolean, object and array as not offering it. No test: these snippets have no imports and
 nothing type-checks them, and no page includes this one.
 
-## #111 — destroying a file-system collection while a save is writing brings the file back — **OPEN** (2026-12-25)
+## #111 — destroying a file-system collection while a save is writing brings the file back — **FIXED (pending test run)** (2026-12-25)
 
 `FileSystemDbCollection.save` writes a temp file and then renames it over the collection file.
 `destroy` does not wait for that write. If `destroy` unlinks the file while a save is between its
@@ -2648,7 +2648,22 @@ before the destroy. The next load reads them.
 Not reachable through `FileSystemPlugin.destroy`, which waits for writes in flight (#75) and drops
 the registry entry. The same wait-for-writes idea would work inside the collection.
 
-**Found by** reading, while fixing #74. Not confirmed by a run, and not pinned.
+**Found by** reading, while fixing #74. Not confirmed by a run.
+
+**Fix:** `FileSystemDbCollection` now counts the saves in flight.
+- A destroy enters the `destroying` state at once, then waits until every save in flight has
+  answered. Only then does it check for the file and unlink it.
+- A save or load asked during that wait goes through `load`, so it waits for the destroy and
+  reads afresh, as in #74.
+- A failed save still lets the waiting destroy run.
+- #74's paths are unchanged: a destroy during a read waits for the read, and a failed unlink
+  restores the earlier state.
+
+Pinned by `plugins/file-system/src/tests/destroyDuringSave.test.ts`: the file does not come
+back, a fresh load ends empty, the save answers before the destroy, a file the save created is
+removed, two saves in flight are both waited for, a failed save still lets the destroy run, a
+load during the wait ends empty, and a save asked during a destroy runs after it, writes no
+destroyed rows, writes rows added later, and can be destroyed again.
 
 ## #112 — an `add()` made while a save is in flight is never saved — **OPEN** (2026-12-25)
 
