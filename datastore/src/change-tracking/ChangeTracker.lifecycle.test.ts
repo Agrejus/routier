@@ -142,7 +142,7 @@ describe("ChangeTracker merge of an unknown addition", () => {
         tracker.resolve(row("attached"), null);
         const persisted = new SchemaPersistResult<RowRoot>();
         persisted.adds.push(row("stranger"));
-        return () => tracker.mergeChanges(persisted);
+        return () => tracker.mergeChanges(persisted, []);
     };
 
     it("explains that the returned addition was not found", () => {
@@ -168,7 +168,7 @@ describe("ChangeTracker identity rows across a save", () => {
         tracker.prepareAdditions();
         const persisted = new SchemaPersistResult<IdentityRoot>();
         persisted.adds.push({ id: 7, text: "second" });
-        tracker.mergeChanges(persisted);
+        tracker.mergeChanges(persisted, []);
         return { tracker, first };
     };
 

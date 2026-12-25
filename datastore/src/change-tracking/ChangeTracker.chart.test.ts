@@ -147,6 +147,4 @@ describeChart('a proxy collection over a memory plugin', entityChangeTrackingCha
             expect(subject.store.items.attachments.has(trackedEntity(subject))).toBe(false);
         },
     },
-}, {
-    'editedWhileSaving -SAVED-> dirty': '#77',
 });
