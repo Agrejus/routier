@@ -1,4 +1,4 @@
-import { expect } from '@jest/globals';
+import { expect, jest } from '@jest/globals';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -7,6 +7,24 @@ import { Result } from '@routier/core/results';
 import { describeChart } from '../../../tooling/formal/src/charts/describeChart';
 import { fileSystemLoadChart } from '../../../tooling/formal/charts/fileSystemLoad';
 import { FileSystemDbCollection } from './FileSystemDbCollection';
+
+type HeldRead = (data: string) => void;
+
+const mockHeldReads: HeldRead[] = [];
+
+jest.mock('node:fs', () => {
+    const actual = jest.requireActual<typeof import('node:fs')>('node:fs');
+    const readFile = (_file: string, _encoding: BufferEncoding, callback: (error: NodeJS.ErrnoException | null, data: string) => void): void => {
+        mockHeldReads.push(data => callback(null, data));
+    };
+    return { __esModule: true, ...actual, readFile, default: { ...actual, readFile } };
+});
+
+const releaseReads = (data: string) => {
+    for (const release of mockHeldReads.splice(0)) {
+        release(data);
+    }
+};
 
 const schema = s.define('chartItems', { id: s.string().key(), name: s.string() }).compile();
 
@@ -29,13 +47,17 @@ const waitUntilAnswered = async (subject: Subject) => {
 };
 
 const destroy = async (subject: Subject) => {
-    await new Promise<void>((resolve, reject) => subject.collection.destroy(result => {
+    const destroyed = new Promise<void>((resolve, reject) => subject.collection.destroy(result => {
         if (result.ok === Result.ERROR) {
             reject(result.error);
             return;
         }
         resolve();
     }));
+    if (mockHeldReads.length > 0) {
+        releaseReads(fs.readFileSync(subject.file, 'utf8'));
+    }
+    await destroyed;
     await waitUntilAnswered(subject);
 };
 
@@ -56,6 +78,7 @@ describeChart('one collection file', fileSystemLoadChart, {
         return { directory, file, collection: new FileSystemDbCollection(directory, schema), asked: 0, answers: [] };
     },
     stop: subject => {
+        releaseReads(STORED);
         fs.rmSync(subject.directory, { recursive: true, force: true });
     },
     events: {
@@ -63,11 +86,13 @@ describeChart('one collection file', fileSystemLoadChart, {
             subject.asked += 1;
             subject.collection.load(result => subject.answers.push(result.ok));
         },
-        READ_OK: waitUntilAnswered,
-        READ_FAIL: async subject => {
-            fs.writeFileSync(subject.file, '{ not json');
+        READ_OK: async subject => {
+            releaseReads(fs.readFileSync(subject.file, 'utf8'));
             await waitUntilAnswered(subject);
-            fs.writeFileSync(subject.file, STORED);
+        },
+        READ_FAIL: async subject => {
+            releaseReads('{ not json');
+            await waitUntilAnswered(subject);
         },
         DESTROY: destroy,
     },
