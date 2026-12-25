@@ -1909,8 +1909,8 @@ are still gated by `DataBridge.subscribe`, as since #78. One live query used for
 keeps two gates, so stopping one does not stop the other.
 
 Covers `toArray`, `first`, `firstOrUndefined`, `some`, `every`, `count`, `distinct`, `toGroup`,
-`min`, `max` and `sum`. `every` joined the list with #108. `remove` returns no unsubscribe, so
-nothing can close its gate; see #109.
+`min`, `max` and `sum`. `every` joined the list with #108. `remove` holds no subscription since
+#109, so it has no gate to close.
 
 Pinned by:
 - `datastore/src/data-access/subscriptionDispose.test.ts`: the former `it.failing`, now run for
@@ -2605,14 +2605,25 @@ Pinned by:
 - `datastore/src/data-access/subscriptionDispose.test.ts`: `every` and `every` with params added
   to the #79 terminal table.
 
-## #109 — a subscribed `remove` starts a subscription nobody can stop — **OPEN** (2026-12-25)
+## #109 — a subscribed `remove` starts a subscription nobody can stop — **FIXED (pending test run)** (2026-12-25)
 
 `subscribe().remove(...)` calls `_remove`, which subscribes through `subscribeQuery`. `remove`
 returns `void` and drops that unsubscribe, so the subscription stays open for the life of the
 store. Every later change to the schema re-runs the query and calls the callback with the rows
 it finds, without removing them.
 
-**Found by** reading, while fixing #79. Not confirmed by a run, and not pinned.
+**Found by** reading, while fixing #79. Not confirmed by a run.
+
+**Decision:** the docs never show `remove` after `subscribe()`, and its API reference says it
+returns `void`. No binding or example uses it. So `remove` now ignores `subscribe()`: it runs
+once, removes the matching rows, calls back once, and holds no subscription.
+
+**Fix:** `_remove` no longer calls `subscribeQuery`. The one-time read and removal are unchanged.
+
+Pinned by `datastore/src/data-access/subscribedRemove.test.ts`: removes every row, calls back
+with the removed rows, a filter and a filter with params remove only their rows, no rows calls
+back with none, no second callback after a later save, a matching row added later stays, a
+failed read calls back once with the error, and an unsubscribed `remove` behaves the same.
 
 ## #110 — the docs list `identity()` on dates and booleans, which do not offer it — **FIXED (pending test run)** (2026-12-25)
 

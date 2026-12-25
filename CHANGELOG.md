@@ -24,6 +24,8 @@ Hand-written, one section per release, grouped by package with breaking changes 
 
 - `subscribe().every(...)` is live and returns an unsubscribe function, like `some` and
   `count`. It used to run once and return `undefined` (defect #108).
+- `subscribe().remove(...)` runs once. It used to leave a subscription open that called back
+  with matching rows on every later change without removing them (defect #109).
 
 ## Export CollectionDependencies (2026-11-26)
 
