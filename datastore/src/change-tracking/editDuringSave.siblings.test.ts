@@ -4,42 +4,19 @@ import {
     firstItem,
     heldItemSchema,
     HeldItemRoot,
-    HeldItemStore,
     heldSave,
     openProxy,
     saved,
     seededDiff,
     seededImmutable,
+    seededPair,
     seededProxy,
     seedRow,
+    storedIds,
     storedNames,
-    storedRows,
 } from './editDuringSave.test.helpers';
 
-const seededPair = async () => {
-    const opened = await seededProxy();
-    const other = firstItem(await opened.store.items.addAsync(seedRow('b')));
-    await saved(opened.plugin, opened.store);
-
-    return { ...opened, other };
-};
-
-const storedIds = async (reader: HeldItemStore) => (await storedRows(reader)).map(row => row.id).sort();
-
 describe('changes made while a save is held, beyond an edit (open defects)', () => {
-    it.failing('an add is stored by the next save (known defect #112)', async () => {
-        const { plugin, store, reader, item } = await seededProxy();
-        item.name = 'v1';
-        const { saving } = await heldSave(plugin, store);
-        await store.items.addAsync(seedRow('b'));
-        plugin.land();
-        await saving;
-
-        await saved(plugin, store);
-
-        expect(await storedIds(reader)).toEqual(['a', 'b']);
-    });
-
     it.failing('a removal is stored by the next save (known defect #113)', async () => {
         const { plugin, store, reader, item, other } = await seededPair();
         item.name = 'v1';

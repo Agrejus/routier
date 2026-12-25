@@ -2626,14 +2626,30 @@ the registry entry. The same wait-for-writes idea would work inside the collecti
 
 **Found by** reading, while fixing #74. Not confirmed by a run, and not pinned.
 
-## #112 — an `add()` made while a save is in flight is never saved — **OPEN** (2026-12-25)
+## #112 — an `add()` made while a save is in flight is never saved — **FIXED (pending test run)** (2026-12-25)
 
 `afterPersist` calls `clearChanges()` after the merge. It clears every pending addition,
 including one added after the save took its changes, and marks its slot `discarded`. Only
 happens when the save in flight has changes for the same collection.
 
-**Found by** reading, while fixing #77. Pinned by `it.failing` in
-`datastore/src/change-tracking/editDuringSave.siblings.test.ts`.
+**Found by** reading, while fixing #77.
+
+**Fix:**
+- `prepareAdditions` records which pending additions each save sent, keyed by the array it
+  hands out.
+- `afterPersist` no longer calls `clearChanges()`. `mergeChanges` now takes the save's whole
+  changes and settles what that save sent.
+- An addition the save did not send stays pending, and its slot keeps accepting `update()`.
+- An addition the save sent but the plugin did not return is dropped, as before.
+- With no add made during the save, nothing is left pending, the same as before.
+- The helpers live in `datastore/src/change-tracking/settledChanges.ts`.
+
+Pinned by:
+- `datastore/src/change-tracking/addDuringSave.test.ts`: the former `it.failing`, now `it`;
+  the held save stores only what it sent; the add stays the one pending add; a failed save;
+  a second save held behind the first, landing in order and out of order; an add the save
+  sent next to one it did not; two adds; an immutable `update()` of the add after the save.
+- `settledChanges.test.ts`: the helpers on their own.
 
 ## #113 — a `remove()` made while a save is in flight is never saved — **OPEN** (2026-12-25)
 

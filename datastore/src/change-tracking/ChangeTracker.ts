@@ -5,13 +5,14 @@ import { KnownKeyAdditions } from "./additions/KnownKeyAdditions";
 import { IAdditions } from "./additions/types";
 import { UnknownKeyAdditions } from "./additions/UnknownKeyAdditions";
 import { EntityChangeType, EntityUpdateInfo } from "@routier/core/plugins";
-import { SchemaPersistResult, TagCollection } from "@routier/core/collections";
+import { SchemaPersistChanges, SchemaPersistResult, TagCollection } from "@routier/core/collections";
 import { GenericFunction } from "@routier/core/types";
 import { CallbackResult, Result } from "@routier/core/results";
 import { assertIsNotNull } from "@routier/core";
 import { applyPatch, ImmutableUpdates, UpdateRecipe } from "./ImmutableUpdates";
 import { clearRemovedValues } from "./clearRemovedValues";
 import { keepPendingEdits, pendingPaths, rootOf, SentPaths, sentPathsOf, withCurrentRoots } from "./editsDuringSave";
+import { partitionSent, settleUnsavedRows, UnsavedRow } from "./settledChanges";
 
 
 /**
@@ -78,21 +79,6 @@ type Attachment<TEntity extends {}> = {
     snapshot?: InferType<TEntity>;
 };
 
-/**
- * A row added through `add()`, tracked by object reference rather than by id.
- *
- * `state` is what a caller's reference means at the moment it is used again:
- *  - `pending` — still an unsaved addition; a patch rewrites it in place of an INSERT.
- *  - `saved` — persisted; `current` now carries the assigned identity, so a patch becomes
- *    an ordinary update against the attachment.
- *  - `discarded` — its save failed, or the changes were cleared. Patching it must not
- *    resurrect the row, so it falls through to the "not attached" error.
- */
-type UnsavedRow<TEntity extends {}> = {
-    current: InferCreateType<TEntity>;
-    state: "pending" | "saved" | "discarded";
-};
-
 const PLAIN_PRIMITIVE_TYPES = new Set<SchemaTypes>([SchemaTypes.String, SchemaTypes.Number, SchemaTypes.Boolean]);
 
 function isPlainPrimitive(property: PropertyInfo<any>) {
@@ -142,16 +128,17 @@ export class ChangeTracker<TEntity extends {}> {
      * identity. Without that hop a reference taken before the save could never be resolved
      * again, because it has no id and never will.
      */
-    private readonly unsavedRows = new WeakMap<object, UnsavedRow<TEntity>>();
+    private readonly unsavedRows = new WeakMap<object, UnsavedRow<InferCreateType<TEntity>>>();
     /**
      * The slots created since the last save, so they can be invalidated when their pending
      * additions are dropped. A WeakMap cannot be enumerated, and a stale slot is not merely
      * useless: patching one would put its row back into `additions` and insert a row the
      * caller had every reason to think was gone.
      */
-    private unsavedSlots: UnsavedRow<TEntity>[] = [];
+    private unsavedSlots: UnsavedRow<InferCreateType<TEntity>>[] = [];
 
     private readonly sentEdits = new WeakMap<object, { key: IdType; paths: SentPaths }>();
+    private readonly sentAdditions = new WeakMap<object, readonly InferCreateType<TEntity>[]>();
 
     /**
      * Set when the collection was declared with `.softDelete()`. Null means a removal really
@@ -327,7 +314,7 @@ export class ChangeTracker<TEntity extends {}> {
         return this._tagCollection;
     }
 
-    mergeChanges(changes: SchemaPersistResult<TEntity>, sent: readonly EntityUpdateInfo<TEntity>[]) {
+    mergeChanges(changes: SchemaPersistResult<TEntity>, sent: SchemaPersistChanges<TEntity>) {
         const { updates, adds } = changes;
         const result: {
             updates: InferType<TEntity>[],
@@ -338,7 +325,7 @@ export class ChangeTracker<TEntity extends {}> {
             adds: new Array(adds.length),
             removals: this.removals,
         }
-        const sentByKey = this.sentPathsByKey(sent);
+        const sentByKey = this.sentPathsByKey(sent.updates);
 
         for (let i = 0, length = updates.length; i < length; i++) {
             const update = updates[i];
@@ -414,8 +401,25 @@ Plugin Document: ${JSON.stringify(add, null, 2)}`
         }
 
         this.settleRemovedAttachments();
+        this.settleAdditions(sent.adds);
+        this.removals = [];
+        this.immutable.clear();
 
         return result;
+    }
+
+    private settleAdditions(sentAdds: readonly InferCreateType<TEntity>[]) {
+        const kept = this.additions.size === 0 ? [] : partitionSent(this.additions.values(), this.sentAdditions.get(sentAdds) ?? []).remaining;
+
+        if (kept.length !== this.additions.size) {
+            this.additions.clear();
+
+            for (const entity of kept) {
+                this.additions.set(entity);
+            }
+        }
+
+        this.unsavedSlots = settleUnsavedRows(this.unsavedSlots, new Set(kept));
     }
 
     private sentPathsByKey(sent: readonly EntityUpdateInfo<TEntity>[]) {
@@ -760,7 +764,7 @@ Plugin Document: ${JSON.stringify(add, null, 2)}`
 
     /** Registers the first generation of an added row. */
     private trackUnsaved(entity: InferCreateType<TEntity>) {
-        const slot: UnsavedRow<TEntity> = { current: entity, state: "pending" };
+        const slot: UnsavedRow<InferCreateType<TEntity>> = { current: entity, state: "pending" };
 
         this.unsavedRows.set(entity as object, slot);
         this.unsavedSlots.push(slot);
@@ -779,7 +783,7 @@ Plugin Document: ${JSON.stringify(add, null, 2)}`
      * has to write the database's assigned identity back into the entity it just persisted.
      * Reads are frozen; a row you are still composing is not.
      */
-    private updateUnsaved(slot: UnsavedRow<TEntity>, recipe: UpdateRecipe<TEntity>) {
+    private updateUnsaved(slot: UnsavedRow<InferCreateType<TEntity>>, recipe: UpdateRecipe<TEntity>) {
         const base = slot.current;
 
         const next = typeof recipe === "function"
@@ -1150,16 +1154,13 @@ Plugin Document: ${JSON.stringify(add, null, 2)}`
         this.additions.reindex();
 
         const result: InferCreateType<TEntity>[] = new Array(size);
-        let index = 0;
+        const sent = this.additions.values();
 
-        // prepare the items for saving,
-        // this will remove any change tracking.  We do
-        // not want to send any change tracked items to the plugin
-        // because then they will need to worry about lifecycle management
-        // Need to make sure we run any serialization changes as well
-        for (const item of this.additions.values()) {
-            result[index++] = this.schema.preprocess(item) as InferCreateType<TEntity>;
+        for (let index = 0; index < sent.length; index++) {
+            result[index] = this.schema.preprocess(sent[index]) as InferCreateType<TEntity>;
         }
+
+        this.sentAdditions.set(result, sent);
 
         return result;
     }
@@ -1167,23 +1168,7 @@ Plugin Document: ${JSON.stringify(add, null, 2)}`
     clearChanges() {
         this.additions.clear();
         this.removals = [];
-
-        // Whatever is still pending here never made it to the database — either the save
-        // failed or the changes were dropped. Its slot has to stop accepting patches, or the
-        // next `update()` through a reference to it would re-enter it into `additions`.
-        // Slots the merge already flipped to "saved" are left alone: those rows exist.
-        const unsavedSlots = this.unsavedSlots;
-
-        for (let i = 0, length = unsavedSlots.length; i < length; i++) {
-            const slot = unsavedSlots[i];
-            if (slot.state === "pending") {
-                slot.state = "discarded";
-            }
-        }
-
-        this.unsavedSlots = [];
-        // Pending patches are discarded here rather than per-entity. There is no dirty flag
-        // to reset, which is the whole reason defect #11 cannot recur on this path.
+        this.unsavedSlots = settleUnsavedRows(this.unsavedSlots, new Set());
         this.immutable.clear();
     }
 }   

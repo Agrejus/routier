@@ -221,9 +221,7 @@ export abstract class CollectionBase<TEntity extends {}, TStore = unknown> imple
 
             assertIsNotNull(resolvedChanges, "Could not find resolved changes during afterPersist operation");
 
-            const { updates, adds, removals } = this.dependencies.changeTracker.mergeChanges(resolvedChanges, changes.updates);
-
-            this.dependencies.changeTracker.clearChanges();
+            const { updates, adds, removals } = this.dependencies.changeTracker.mergeChanges(resolvedChanges, changes);
 
             // Only create and send if there are actual changes
             if (updates.length > 0 || adds.length > 0 || removals.length > 0) {
