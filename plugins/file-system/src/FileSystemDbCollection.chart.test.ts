@@ -91,6 +91,4 @@ describeChart('one collection file', fileSystemLoadChart, {
             expectView(subject, { loadState: 'loaded', rows: 0, file: false });
         },
     },
-}, {
-    'loading -DESTROY-> destroyed': '#74',
 });
