@@ -14,16 +14,11 @@ Hand-written, one section per release, grouped by package with breaking changes 
   `crypto.getRandomValues`.
 - New tables get a text `__version` column. Rows in existing tables keep their numeric
   version until their next write, and it still matches by equality.
-- SQLite needs no change. PostgreSQL and MySQL tables with a numeric `__version` column refuse
-  the save with `VersionColumnTypeError` (exported from `@routier/sql-plugin-core`) until the
-  column is converted. Run this once per table:
+- The `__version` column is now text. SQLite needs no change. On PostgreSQL, PGlite and MySQL
+  you must convert an existing numeric `__version` column yourself before upgrading. Run this
+  once per table:
   - PostgreSQL and PGlite: `ALTER TABLE "<table>" ALTER COLUMN "__version" TYPE TEXT USING "__version"::text;`
   - MySQL: ``ALTER TABLE `<table>` MODIFY `__version` VARCHAR(255) NULL;``
-
-### Added — @routier/sql-plugin-core
-
-- `VersionColumnTypeError` and `VersionColumnGuard`, which checks the `__version` column type
-  once per table per plugin instance.
 
 ## Export CollectionDependencies (2026-11-26)
 

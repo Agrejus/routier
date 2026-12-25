@@ -1,6 +1,6 @@
 # Known defects
 
-Status: 106 of 119 fixed (#74, #77, #79, #81, #100, #102, #104 and #105 pending test run). Open: #107 to #119.
+Status: 108 of 120 fixed (#74, #77, #79, #81, #100, #102, #104, #105, #107 and #110 pending test run). Open: #108, #109, #111 to #120.
 Date: 2026-12-25
 
 Defects 1–10 came from the functional test program. #11–#13 came from the stress program
@@ -1982,11 +1982,9 @@ every update is checked and no row is removed and added again. `MC_reincarnation
 - Rows from earlier releases keep their numeric version until their next write. The wrapper keeps
   the value as read, so the number still matches by equality.
 - SQLite stores text in the old numeric column, so it needs nothing.
-- PostgreSQL (and PGlite) and MySQL check the column type once per table per plugin instance,
-  before the save's transaction (`VersionColumnGuard` in `@routier/sql-plugin-core`). A numeric
-  column refuses the save with `VersionColumnTypeError`, which names the ALTER to run. This also
-  stops non-strict MySQL from silently storing `0`. Nothing migrates on its own. This is a
-  breaking change, listed in `CHANGELOG.md`.
+- PostgreSQL (and PGlite) and MySQL do not check the column type. Users convert an old numeric
+  column themselves with the ALTER listed in `CHANGELOG.md`. Nothing migrates on its own. This is
+  a breaking change.
 
 **Model:** `OptimisticConcurrency.tla` has a `FreshTokens` constant. When it is on, every write takes
 the next unused token. `MC_small`, `MC_large`, `MC_reincarnation` and `MC_unchecked` turn it on and
@@ -2003,11 +2001,9 @@ Pinned by:
   unchecked and empty-delta paths, and an old numeric row that accepts a checked write and refuses
   a stale one.
 - `core/src/utilities/cryptoId.test.ts`.
-- `plugins/sql-core/src/versionColumn.test.ts`, `plugins/postgres-core/src/tests/versionColumn.test.ts`,
-  `plugins/mysql/src/tests/versionColumn.test.ts`.
-- Old-table fixtures: `plugins/sqlite/src/tests/legacyVersionColumn.test.ts`,
-  `plugins/pglite/src/tests/legacyVersionColumn.test.ts`,
-  `tooling/e2e/src/mysqlLegacyVersionColumn.test.ts` (containers only).
+- Old-table fixtures: `plugins/sqlite/src/tests/legacyNumericVersion.test.ts` (old numeric
+  column as is), `plugins/pglite/src/tests/legacyNumericVersion.test.ts` and
+  `tooling/e2e/src/mysqlLegacyNumericVersion.test.ts` (containers only; both after the ALTER).
 - `tooling/formal/tla/OptimisticConcurrency/OptimisticConcurrency.test.ts`.
 - `datastore/src/collections/wrapperStacking.test.ts` now expects a token, not `1`.
 
@@ -2570,14 +2566,23 @@ reported error never throws into the processor. Pinned by "reports an error once
 processor swallows what its callback throws" in `TrampolinePipeline.test.ts` and the unit version
 in `TrampolinePipeline.work.test.ts`.
 
-## #107 — a foreign key is lost when another modifier is added after it — **OPEN** (2026-12-25)
+## #107 — a foreign key is lost when another modifier is added after it — **FIXED (pending test run)** (2026-12-25)
 
 `SchemaForeignKey` sets `foreignKeyDefinition`, and it offers `identity()`, `default()`, `from()`
 and `tag()`. Each of these wraps it in a new schema, and the `SchemaBase` constructor does not copy
 `foreignKeyDefinition`. So `s.string().foreignKey(other, "id").default("x")` likely ends with no
 foreign key on the property.
 
-**Found by** reading `SchemaBase` while fixing #105. Not confirmed by a run. Not pinned yet.
+**Found by** reading `SchemaBase` while fixing #105. Not confirmed by a run.
+
+**Fix:**
+- The `SchemaBase` constructor now copies `foreignKeyDefinition` from the schema it wraps.
+- `SchemaArray` clears it, like `literals` in #105. An array never takes its items' foreign key.
+  The item keeps it on `innerSchema`.
+
+Pinned by `core/src/schema/foreignKeyModifiers.test.ts`: the foreign key through `identity()`,
+`default()`, `from()` and `tag()`, chains of them, number keys, a tracked computed, no foreign key
+on plain properties, and arrays that never take the item's foreign key.
 
 ## #108 — a subscribed `every` returns no unsubscribe and never re-runs — **OPEN** (2026-12-25)
 
@@ -2596,14 +2601,18 @@ it finds, without removing them.
 
 **Found by** reading, while fixing #79. Not confirmed by a run, and not pinned.
 
-## #110 — the docs list `identity()` on dates and booleans, which do not offer it — **OPEN** (2026-12-25)
+## #110 — the docs list `identity()` on dates and booleans, which do not offer it — **FIXED (pending test run)** (2026-12-25)
 
 `docs/_snippets/code/from-docs/concepts/schema/schema-builder-reference/block-12.ts` (and its copy
 in `examples/from-docs/`) says `s.date().identity()` and `s.boolean().identity()` are available.
 `SchemaDate` and `SchemaBoolean` have no `identity()` method, so neither line type-checks. The
 `schema-api.md` matrix agrees with the code.
 
-**Found by** reading the docs while fixing #104. Not confirmed by a run. Not pinned.
+**Found by** reading the docs while fixing #104. Not confirmed by a run.
+
+**Fix:** both copies of the snippet now list `identity()` on string and number only, and show
+date, boolean, object and array as not offering it. No test: these snippets have no imports and
+nothing type-checks them, and no page includes this one.
 
 ## #111 — destroying a file-system collection while a save is writing brings the file back — **OPEN** (2026-12-25)
 
@@ -2693,6 +2702,17 @@ check it: no config turns on both `StaleDelivery` and rejects with `LocalKeepsIn
 also list the opIds of the dead rows a confirmed change retires.
 
 **Found by** reading, while fixing #100. Not confirmed by a run, and not pinned.
+
+## #120 — an array takes its item's other settings — **OPEN** (2026-12-25)
+
+`SchemaArray` passes the item schema to the `SchemaBase` constructor, which copies every setting
+from it. #105 and #107 clear `literals` and `foreignKeyDefinition` on the array. The rest still
+come through: `isOptional`, `isNullable`, `isKey`, `isIdentity`, `isReadonly`, `defaultValue`,
+`fromPropertyName`, `tags`, `indexes`, the serializers and others. So
+`s.array(s.string().optional())` is likely an optional array, and `s.array(s.string().default("x"))`
+an array whose default is `"x"`.
+
+**Found by** reading `SchemaArray` while fixing #107. Not confirmed by a run, and not pinned.
 
 ## Orientation for a new session
 

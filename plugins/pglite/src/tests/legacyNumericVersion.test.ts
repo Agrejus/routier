@@ -3,7 +3,6 @@ import { PGlite } from '@electric-sql/pglite';
 import { ConcurrencyDbPlugin, IDbPlugin, OptimisticConcurrencyError, uuidv4 } from '@routier/core';
 import { s } from '@routier/core/schema';
 import { DataStore } from '@routier/datastore';
-import { VersionColumnTypeError } from '@routier/sql-plugin-core';
 import { pgliteDbPlugin } from '../shared';
 import { whenPGliteCanRun } from './vmModules';
 
@@ -50,29 +49,6 @@ const storedRow = async (database: PGlite) => {
 
 whenPGliteCanRun('pglite: a numeric __version column from an earlier release (defect #81)', () => {
     describe('pglite: a numeric __version column from an earlier release (defect #81)', () => {
-        it('refuses the save with the ALTER that converts the column, and writes nothing', async () => {
-            const { database, open } = await openDatabase('DOUBLE PRECISION');
-            const store = open();
-            const row = await readA(store);
-            row.balance = 90;
-
-            const error = await store.saveChangesAsync().then((): null => null, (failure: Error) => failure);
-
-            expect(error).toBeInstanceOf(VersionColumnTypeError);
-            expect(error?.message).toContain(MIGRATION);
-            expect(await storedRow(database)).toEqual({ balance: 100, version: '3', kind: 'double precision' });
-        });
-
-        it('names the table, the column type and the migration on the error', async () => {
-            const { open } = await openDatabase('INTEGER');
-            const store = open();
-            await store.accounts.addAsync({ id: 'b', balance: 1 });
-
-            const error = await store.saveChangesAsync().then((): null => null, (failure: Error) => failure);
-
-            expect(error).toMatchObject({ name: 'VersionColumnTypeError', table: 'occ_pg_legacy_accounts', columnType: 'integer', migration: MIGRATION });
-        });
-
         it('accepts a checked write from the old version once the ALTER has run', async () => {
             const { database, open } = await openDatabase('DOUBLE PRECISION');
             await database.exec(MIGRATION);
