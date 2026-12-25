@@ -3,7 +3,22 @@
 Hand-written, one section per release, grouped by package with breaking changes first. See
 `specs/RELEASING.md` for the procedure.
 
-## Unreleased
+## 1.0.0 (2026-12-25)
+
+Releases every public package at 1.0.0. Each package that depends on another `@routier/*`
+package now needs 1.0.0 or later of it. This release adds TLA+ models, lifecycle statecharts,
+property tests, fuzzing and mutation testing, and fixes the defects they found. Each fix is
+pinned by a test; see `specs/known-defects.md` for the full list.
+
+### Breaking — @routier/core
+
+- `s.object({...}).identity()` is removed. An identity must be a string or number property.
+  The method never worked: a schema that used it failed to compile. `compile()` now refuses an
+  object identity at any depth with a clear error, including one reached through `.from()`
+  (defect #104).
+- `.tag().array()` now types the array with no modifiers. It used to keep the item's
+  modifiers, such as `key` or `computed`, in its type although the array did not have them
+  (defect #126).
 
 ### Breaking — @routier/core, @routier/postgres-plugin-core, @routier/pglite-plugin, @routier/mysql-plugin
 
@@ -26,6 +41,13 @@ Hand-written, one section per release, grouped by package with breaking changes 
   `nullable`, `key`, `default`, `from`, tags, indexes, serializers and more from the item onto
   the array. The item keeps them; the array starts with its own defaults. A sensitive item
   still makes the array sensitive (defect #120).
+- An optional, nullable or otherwise modified literal property keeps its allowed values. A
+  nullable literal's JSON Schema `enum` now includes `null` (defect #105).
+- A foreign key is kept when `.default()`, `.from()`, `.tag()` or `.identity()` comes after
+  `.foreignKey()` (defect #107).
+- `ConcurrencyDbPlugin` no longer adds back a removed row on a checked update (defect #82).
+- A pipeline processor that catches the error its own callback throws no longer hangs the
+  caller (defect #106).
 
 ### Fixed — @routier/datastore
 
@@ -33,6 +55,34 @@ Hand-written, one section per release, grouped by package with breaking changes 
   `count`. It used to run once and return `undefined` (defect #108).
 - `subscribe().remove(...)` runs once. It used to leave a subscription open that called back
   with matching rows on every later change without removing them (defect #109).
+- A subscribed query stops calling back once you unsubscribe, also for its first result
+  (defect #79). A subscribed `some` re-runs with a boolean, not rows (defect #125).
+- A change made while a save is in flight is kept and sent with the next save. This covers
+  proxy edits, `add()`, `remove()`, immutable `update()`, diff-mode edits, `markDirty()`,
+  tags and edits to a row whose add is in flight (defects #77, #112 to #118, #122 to #124).
+  A removal made during a save is no longer reported to subscribers before it is sent.
+- A second save started while one is in flight no longer sends the first save's adds again
+  (defect #121).
+- A diff-tracked row edited during a save takes the stored etag, so its next checked save is
+  not refused (defect #127).
+
+### Fixed — @routier/file-system-plugin
+
+- Destroying a collection while a read or a save is in flight no longer brings its rows back
+  (defects #74 and #111).
+
+### Fixed — @routier/replication-plugin
+
+- Each mirror receives writes to one row in the order the source made them, so a mirror no
+  longer ends on an older value (defect #102).
+- A request that timed out and lands late no longer undoes a newer change. Each change sends
+  the ids of the older changes it replaces in `meta.supersededOpIds`, including dead-lettered
+  ones, and a server that supports it drops the late request as a replay. A server that
+  ignores the field works as before (defects #100 and #119).
+
+### Docs
+
+- `identity()` is listed for string and number properties only (defect #110).
 
 ## Export CollectionDependencies (2026-11-26)
 

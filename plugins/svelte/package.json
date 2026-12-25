@@ -1,6 +1,6 @@
 {
     "name": "@routier/svelte",
-    "version": "0.1.0",
+    "version": "1.0.0",
     "description": "Svelte stores for Routier live queries",
     "private": false,
     "type": "module",
@@ -21,7 +21,7 @@
         "lint": "oxlint . --ignore-pattern \"**/*.test.*\""
     },
     "peerDependencies": {
-        "@routier/core": ">=0.10.0",
+        "@routier/core": ">=1.0.0",
         "svelte": ">=4.0.0"
     },
     "devDependencies": {
