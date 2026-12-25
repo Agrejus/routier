@@ -11,7 +11,7 @@ import { CallbackResult, Result } from "@routier/core/results";
 import { assertIsNotNull } from "@routier/core";
 import { applyPatch, ImmutableUpdates, PendingUpdate, UpdateRecipe } from "./ImmutableUpdates";
 import { clearRemovedValues } from "./clearRemovedValues";
-import { keepPendingEdits, pendingPaths, rootOf, SentPaths, sentPathsOf, withCurrentRoots } from "./editsDuringSave";
+import { keepPendingEdits, pendingPaths, rootOf, sameValue, SentPaths, sentPathsOf, valueAtKey, withCurrentRoots } from "./editsDuringSave";
 import { partitionSent, settleUnsavedRows, UnsavedRow } from "./settledChanges";
 
 
@@ -79,6 +79,12 @@ type Attachment<TEntity extends {}> = {
     snapshot?: InferType<TEntity>;
 };
 
+type SentUpdate<TEntity extends {}> = {
+    key: IdType;
+    paths: SentPaths;
+    snapshot: { hash: string; entity: InferType<TEntity> } | undefined;
+};
+
 const PLAIN_PRIMITIVE_TYPES = new Set<SchemaTypes>([SchemaTypes.String, SchemaTypes.Number, SchemaTypes.Boolean]);
 
 function isPlainPrimitive(property: PropertyInfo<any>) {
@@ -137,7 +143,7 @@ export class ChangeTracker<TEntity extends {}> {
      */
     private unsavedSlots: UnsavedRow<InferCreateType<TEntity>>[] = [];
 
-    private readonly sentEdits = new WeakMap<object, { key: IdType; paths: SentPaths }>();
+    private readonly sentEdits = new WeakMap<object, SentUpdate<TEntity>>();
     private readonly sentAdditions = new WeakMap<object, readonly InferCreateType<TEntity>[]>();
     private readonly sentRemovals = new WeakMap<object, readonly InferType<TEntity>[]>();
     private readonly sentImmutableUpdates = new WeakMap<object, { key: IdType; update: PendingUpdate<TEntity> }>();
@@ -231,8 +237,17 @@ export class ChangeTracker<TEntity extends {}> {
 
     /** True when a diff-tracked attachment's content no longer matches its baseline. */
     private isSnapshotDirty(attachment: Attachment<TEntity>) {
-        return attachment.snapshotHash != null
-            && this.contentHash(attachment.doc) !== attachment.snapshotHash;
+        return this.dirtySnapshotHash(attachment) !== undefined;
+    }
+
+    private dirtySnapshotHash(attachment: Attachment<TEntity>) {
+        if (attachment.snapshotHash == null) {
+            return undefined;
+        }
+
+        const hash = this.contentHash(attachment.doc);
+
+        return hash === attachment.snapshotHash ? undefined : hash;
     }
 
     private persistedStateOf(entity: InferType<TEntity>) {
@@ -328,7 +343,7 @@ export class ChangeTracker<TEntity extends {}> {
             adds: new Array(adds.length),
             removals,
         }
-        const sentByKey = this.sentPathsByKey(sent.updates);
+        const sentByKey = this.sentUpdatesByKey(sent.updates);
 
         for (let i = 0, length = updates.length; i < length; i++) {
             const update = updates[i];
@@ -343,16 +358,13 @@ export class ChangeTracker<TEntity extends {}> {
                 continue;
             }
 
-            const tracking = ChangeTracker.trackingOf(found);
-            const target = (tracking?.raw ?? foundDoc) as InferType<TEntity>;
-            const sentPaths = sentByKey.get(id);
-            const pending = sentPaths == null || tracking == null ? [] : pendingPaths(target, sentPaths, tracking.changes);
+            const sentUpdate = sentByKey.get(id);
+            const edited = sentUpdate?.snapshot == null ? [] : this.rootsEditedSince(foundDoc, sentUpdate.snapshot);
 
-            result.updates[i] = pending.length === 0
-                ? this.mergePersisted(target, deserializedUpdate)
-                : this.mergeKeepingEdits(target, deserializedUpdate, tracking, pending);
+            result.updates[i] = edited.length === 0
+                ? this.mergeTracked(found, deserializedUpdate, sentUpdate)
+                : this.mergeKeepingSnapshotEdits(found, deserializedUpdate, edited);
 
-            this.refreshSnapshot(found);
             found.changeType = "notModified";
         }
 
@@ -439,18 +451,58 @@ Plugin Document: ${JSON.stringify(add, null, 2)}`
         this.unsavedSlots = settleUnsavedRows(this.unsavedSlots, new Set(kept));
     }
 
-    private sentPathsByKey(sent: readonly EntityUpdateInfo<TEntity>[]) {
-        const byKey = new Map<IdType, SentPaths>();
+    private sentUpdatesByKey(sent: readonly EntityUpdateInfo<TEntity>[]) {
+        const byKey = new Map<IdType, SentUpdate<TEntity>>();
 
         for (const info of sent) {
             const record = this.sentEdits.get(info.entity);
 
             if (record != null) {
-                byKey.set(record.key, record.paths);
+                byKey.set(record.key, record);
             }
         }
 
         return byKey;
+    }
+
+    private mergeTracked(found: Attachment<TEntity>, update: InferType<TEntity>, sentUpdate: SentUpdate<TEntity> | undefined) {
+        const tracking = ChangeTracker.trackingOf(found);
+        const target = (tracking?.raw ?? found.doc) as InferType<TEntity>;
+        const pending = sentUpdate == null || tracking == null ? [] : pendingPaths(target, sentUpdate.paths, tracking.changes);
+        const merged = pending.length === 0
+            ? this.mergePersisted(target, update)
+            : this.mergeKeepingEdits(target, update, tracking, pending);
+
+        this.refreshSnapshot(found);
+
+        return merged;
+    }
+
+    private rootsEditedSince(doc: InferType<TEntity>, sent: { hash: string; entity: InferType<TEntity> }) {
+        if (this.contentHash(doc) === sent.hash) {
+            return [];
+        }
+
+        const current = this.schema.preprocess(doc);
+
+        return this.rootProperties
+            .filter(property => sameValue(valueAtKey(current, property.getResolvedName()), valueAtKey(sent.entity, property.getResolvedName())) === false)
+            .map(property => property.name);
+    }
+
+    private mergeKeepingSnapshotEdits(found: Attachment<TEntity>, update: InferType<TEntity>, edited: readonly string[]) {
+        const current = this.schema.clone(found.doc);
+        const persisted = this.schema.clone(found.doc);
+
+        this.schema.merge(persisted, update);
+        this.schema.merge(found.doc, withCurrentRoots(update, current, edited, root => this.rootsByName.has(root)));
+        found.snapshotHash = this.contentHash(persisted);
+
+        if (found.snapshot != null) {
+            found.snapshot = this.schema.clone(persisted);
+        }
+
+        return this.schema.clone(persisted);
     }
 
     private mergePersisted(target: InferType<TEntity>, update: InferType<TEntity>) {
@@ -531,7 +583,8 @@ Plugin Document: ${JSON.stringify(add, null, 2)}`
 
             // Diff tracking: the caller mutated the canonical instance directly, so the
             // only evidence is the content hash diverging from the attach-time baseline.
-            const snapshotDirty = changeType === "notModified" && this.isSnapshotDirty(canonicalAttachment);
+            const dirtyHash = changeType === "notModified" ? this.dirtySnapshotHash(canonicalAttachment) : undefined;
+            const snapshotDirty = dirtyHash !== undefined;
 
             if (snapshotDirty) {
                 changeType = "propertiesChanged";
@@ -553,9 +606,11 @@ Plugin Document: ${JSON.stringify(add, null, 2)}`
 
             const serializedEntity = this.schema.preprocess(rawDoc as InferCreateType<TEntity>);
 
-            if (snapshotDirty === false) {
-                this.sentEdits.set(serializedEntity, { key: canonicalAttachment.key, paths: sentPathsOf(rawDoc, tracking?.changes ?? {}) });
-            }
+            this.sentEdits.set(serializedEntity, {
+                key: canonicalAttachment.key,
+                paths: sentPathsOf(rawDoc, tracking?.changes ?? {}),
+                snapshot: dirtyHash === undefined ? undefined : { hash: dirtyHash, entity: serializedEntity },
+            });
 
             const delta = snapshotDirty || tracking == null
                 ? ({} as InferType<TEntity>)

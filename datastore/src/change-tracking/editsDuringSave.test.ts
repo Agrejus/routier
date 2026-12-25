@@ -1,5 +1,5 @@
 import { describe, expect, it } from '@jest/globals';
-import { keepPendingEdits, pendingPaths, rootOf, sameValue, sentPathsOf, valueAtPath, withCurrentRoots } from './editsDuringSave';
+import { keepPendingEdits, pendingPaths, rootOf, sameValue, sentPathsOf, valueAtKey, valueAtPath, withCurrentRoots } from './editsDuringSave';
 
 type Row = { name: string; address: { city: string }; tags: string[]; note: string | null };
 
@@ -37,6 +37,20 @@ describe('valueAtPath', () => {
         const row = entity();
 
         expect(valueAtPath(row, 'address')).toBe(row.address);
+    });
+});
+
+describe('valueAtKey', () => {
+    it('reads an own key', () => {
+        expect(valueAtKey(entity(), 'name')).toBe('v1');
+    });
+
+    it('reads a key holding a dot as one key', () => {
+        expect(valueAtKey({ 'address.city': 'Lyon', address: { city: 'Paris' } }, 'address.city')).toBe('Lyon');
+    });
+
+    it('returns undefined for a missing key', () => {
+        expect(valueAtKey(entity(), 'missing')).toBeUndefined();
     });
 });
 

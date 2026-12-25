@@ -2708,14 +2708,31 @@ Pinned by:
   property of the same row.
 - `ImmutableUpdates.settle.test.ts` and the `sameValue` cases in `editsDuringSave.test.ts`.
 
-## #116 — a diff-tracked edit made while a save is in flight is overwritten — **OPEN** (2026-12-25)
+## #116 — a diff-tracked edit made while a save is in flight is overwritten — **FIXED (pending test run)** (2026-12-25)
 
 A diff collection has no tracked paths. `mergeChanges` merges the persisted row over the
 caller's object, and `refreshSnapshot` makes that the new baseline. The later edit is gone and
 the entity reads clean. The #77 fix does not cover it, because it needs the paths a save sent.
 
-**Found by** reading, while fixing #77. Pinned by `it.failing` in
-`editDuringSave.siblings.test.ts`.
+**Found by** reading, while fixing #77.
+
+**Fix:**
+- `getAttachmentsChanges` keeps the content hash it already computes for a dirty diff entity,
+  with the serialized entity it sends.
+- `mergeChanges` hashes the entity before merging. The same hash means no edit, and the merge is
+  the same as before. That one hash per sent diff entity is the only added work.
+- A different hash means an edit. Each root whose serialized value differs from what was sent
+  keeps its value now. The other roots take the stored row.
+- The stored row becomes the new baseline, so the entity stays dirty, the next save sends it,
+  and `previous` reports the stored value.
+
+Pinned by:
+- `datastore/src/change-tracking/diffEditDuringSave.test.ts`: the former `it.failing`, now `it`;
+  the held save stores only what it sent; the store has changes; `previous` is the stored
+  value; the next save stores it and goes clean; a failed save; a second save held behind the
+  first, landing in order and out of order; set back to the sent value; set back to the value
+  from before the save; another property, a nested property, an array push.
+- The `valueAtKey` cases in `editsDuringSave.test.ts`.
 
 ## #117 — an edit to a row whose `add()` is in flight is lost — **OPEN** (2026-12-25)
 

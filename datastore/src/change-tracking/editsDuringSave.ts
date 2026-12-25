@@ -12,6 +12,8 @@ export const rootOf = (path: string) => {
     return dot === -1 ? path : path.slice(0, dot);
 };
 
+export const valueAtKey = (root: object, key: string): PathValue => Reflect.get(root, key);
+
 export const valueAtPath = (root: object, path: string): PathValue => {
     let cursor: PathValue = root;
 
