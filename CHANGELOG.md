@@ -3,7 +3,7 @@
 Hand-written, one section per release, grouped by package with breaking changes first. See
 `specs/RELEASING.md` for the procedure.
 
-## 1.0.0 (2026-12-25)
+## 1.0.0 (2026-12-30)
 
 Releases every public package at 1.0.0. Each package that depends on another `@routier/*`
 package now needs 1.0.0 or later of it. This release adds TLA+ models, lifecycle statecharts,
