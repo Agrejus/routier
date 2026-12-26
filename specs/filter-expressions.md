@@ -435,9 +435,11 @@ unclaimed for a nullable column.
 **Strict equality used to coerce.** `x.age === "5"` rewrote the literal to the column's type, so
 every engine — the in-memory evaluator included — answered the loose question, and `x.age !== "5"`
 dropped a row the caller asked for. Fixed: a strict comparison whose literal type cannot match the
-column runs in memory with `predicate-error`, and returns what JavaScript returns. Loose `==` and
-`!=` still coerce, which matches JavaScript for numbers and strings — but not booleans, where
-`isActive == 'true'` is false in JavaScript and true here.
+column runs in memory with `predicate-error`, and returns what JavaScript returns. Loose `==`, `!=`
+and the relational operators still coerce the literal to a number column's type, which is what
+JavaScript does. Against a string or boolean column JavaScript coerces the other way — `"05" == 5`
+and `"10" > 5` are true, `isActive == 'true'` is false — so that comparison is refused and runs in
+memory (known-defects #88).
 
 **SQL is three-valued and JavaScript is not.** `WHERE` drops a row that answers UNKNOWN. `!=` and
 `!==` against a nullable column are rendered null-safely — `IS NOT`, `IS DISTINCT FROM`, `<=>` — so a
@@ -454,9 +456,9 @@ Each needs a `COALESCE` decision that changes index behaviour, so each is its ow
 `$ne` matches null, but its negated relationals do not. The in-memory fallback answers all of them
 correctly.
 
-**Truthy shorthand is strict against a literal.** `x => x.age` compiles to `age === 1` and
-`x => x.name` to `name === "true"`, not JavaScript truthiness. The string case matches almost nothing.
-Verified; unfixed.
+**Truthy shorthand is a boolean column only.** `x => x.active` compiles to `active === true`. A
+string or number column standing alone used to compile to `name === "true"` or `age === 1`, which is
+not JavaScript truthiness; it is now refused and runs in memory (known-defects #89).
 
 Everything else on the predicate list agrees across SQLite, PostgreSQL and every in-process plugin,
 arithmetic included — and `tooling/test-utils/src/pluginContract.ts`'s "filter parity with JavaScript"

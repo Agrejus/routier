@@ -354,6 +354,10 @@ function applyNullable(
         return;
     }
 
+    if (Array.isArray(jsonSchema.enum)) {
+        jsonSchema.enum = [...jsonSchema.enum, null];
+    }
+
     if (target === 'draft-2020-12') {
         if (Array.isArray(jsonSchema.type)) {
             (jsonSchema.type as string[]).push('null');
@@ -483,6 +487,11 @@ export function compiledSchemaToJsonSchema<T extends {}>(
     // Iterate through all properties
     for (let i = 0; i < compiledSchema.properties.length; i++) {
         const property = compiledSchema.properties[i];
+
+        if (property.parent != null) {
+            continue;
+        }
+
         // Skip computed and function properties for input schema
         // For output schema, we include computed properties
         if (!useOutputType && (property.type === SchemaTypes.Computed || property.type === SchemaTypes.Function)) {
@@ -752,14 +761,14 @@ function convertJsonSchemaPropertyToRoutier(
     switch (type) {
         case 'string':
             if (prop.enum && Array.isArray(prop.enum)) {
-                return s.string(...(prop.enum as string[]));
+                return s.string(...(prop.enum.filter(value => value !== null) as string[]));
             }
             return s.string();
 
         case 'number':
         case 'integer':
             if (prop.enum && Array.isArray(prop.enum)) {
-                return s.number(...(prop.enum as number[]));
+                return s.number(...(prop.enum.filter(value => value !== null) as number[]));
             }
             return s.number();
 

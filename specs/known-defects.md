@@ -1,7 +1,7 @@
 # Known defects
 
-Status: 72 of 72 fixed.
-Date: 2026-09-15
+Status: 127 of 127 fixed. Open: none.
+Date: 2026-12-25
 
 Defects 1–10 came from the functional test program. #11–#13 came from the stress program
 (`tooling/stress/`, see `specs/stress-testing.md`) and are the reason it exists: all three are
@@ -1253,7 +1253,7 @@ Decisions made and implemented:
 Still deliberately open:
 
 - `SchemaTypes.Definition` handled as generic primitive everywhere.
-- `EnrichmentObjectIdentityHandler` is an explicit "do nothing right now".
+- `EnrichmentObjectIdentityHandler` was an explicit "do nothing right now". Removed by #104.
 - Renamed KEY properties (MemoryDataCollection addresses records by in-memory key name).
 
 ---
@@ -1760,6 +1760,1316 @@ measurement is not a test"). Its bounds were also too loose to catch a real regr
 against ~0.3 ms, and 25 µs per entity against ~4 µs. The numbers it printed were hidden unless it
 failed. Timing belongs in `npm run benchmark`, which compares against recorded baselines with a
 tolerance.
+
+## #73 — a worker channel resolved with the wrong rows when chunks repeated, reordered or went missing — **FIXED** (2026-12-11)
+
+The SQLite WASM driver (`plugins/sqlite/src/drivers/wasmChannel.ts`) and the PGlite coded-read
+channel (`plugins/pglite/src/codedReadChannel.ts`) build one result out of many chunk messages.
+Neither message carried a position. Each channel appended every chunk it received and resolved on
+the first one marked `last`, trusting the transport for order and for exactly-once delivery.
+
+So any delivery other than the exact sequence returned wrong rows with no error:
+
+- a repeated chunk added its rows twice (found first: two one-row chunks delivered as `0, 0, 1`
+  resolved with three rows);
+- a reordered pair returned the rows out of order, or resolved early when `last` overtook the rest;
+- a missing chunk returned the result with its rows gone.
+
+A conforming `postMessage` between one worker and one page cannot do any of this, which is why the
+code relied on it. The defect is that nothing checked it: a relay, a polyfill, a test double or a
+second sender on the same port would corrupt results silently.
+
+Found by the generated chunk deliveries in `wasmChannel.properties.test.ts` and
+`codedReadChannel.properties.test.ts`, which hold both channels to one rule: resolve with exactly
+the streamed rows when every chunk arrives once and in order, reject when the sequence diverges,
+and stay pending while it is only a prefix.
+
+Fixed by numbering the chunks. Both workers (`wasmWorker.ts`, `codedReads.ts`) send `seq` from 0,
+and each channel rejects a chunk whose `seq` is not the next one due. A dropped FINAL chunk still
+leaves the request pending, because no message follows it to show the gap; only a timeout could
+report that, and it never resolves with wrong rows.
+
+The worker and the channel ship in the same package, so the new field needs no version bump of the
+transfer codec. Pinned by `rejects a repeated chunk / chunks out of order / a missing chunk` in
+`plugins/sqlite/src/tests/wasmChannel.test.ts` and in `codedReadChannel.properties.test.ts`.
+## Statechart defects (#74–#79) — found 2026-12-11
+
+Found by the statechart tests (`tooling/formal/charts/`, drawn in
+`docs/concepts/lifecycle-charts.md`). Each chart path fires events at the real code and checks
+the state after every step, and paths cover every pair of consecutive transitions. All six are
+ordering bugs: each needs a second event to land while the first is still in flight.
+
+## #74 — destroying a file-system collection during a read brings its rows back — **FIXED**
+
+`FileSystemDbCollection.destroy` unlinks the file and clears the in-memory view. A `load()` whose
+`readFile` started before the destroy finishes after it, hydrates the destroyed rows and sets
+`loadState` to `loaded`. The next save writes them back to disk.
+
+Not reachable through `FileSystemPlugin.destroy`, which drops the registry entry rather than
+destroying the collection.
+
+**Fix:** `FileSystemDbCollection` now runs loads and destroys one after the other.
+- A destroy asked while a read is in flight waits for the read, then runs.
+- A new `destroying` state covers the unlink. A load asked then waits for the destroy and reads
+  the file afresh, so it ends empty. A save goes through `load`, so it waits too.
+- A second destroy asked during a destroy waits for the first, then runs.
+- If the unlink fails, the collection goes back to the state it had and keeps its rows.
+
+A destroy while a save is already writing was not covered; #111 fixes it.
+
+Pinned by:
+- `plugins/file-system/src/tests/destroyDuringLoad.test.ts`: the former `it.failing`, plus tests
+  that the read in flight is answered, the file is removed, a destroy after a failed read still
+  runs, two destroys during a read both answer, a load during a destroy ends empty and answers
+  after it, two destroys in a row both succeed, a destroy with no file works, and a failed unlink
+  keeps the rows, answers a waiting load and allows a later destroy.
+- The `loading -DESTROY-> destroyed` paths of the file-system load chart
+  (`plugins/file-system/src/FileSystemDbCollection.chart.test.ts`), no longer marked as a known
+  defect.
+
+## #75 — `FileSystemPlugin.destroy` failed with `ENOTEMPTY` while a save was in flight — **FIXED** (2026-12-11)
+
+`destroy` removed the database directory with `fs.rm(..., { recursive: true })`. A save still in
+flight wrote its temp file into the directory during the removal, so `rm` failed with
+`ENOTEMPTY` and the database survived. Seen through the public API: `saveChangesAsync()` not
+awaited, then `destroyAsync()`.
+
+Fixed by tracking each database's writes in flight. `destroy` waits for them to settle before it
+removes the directory. Pinned by `plugins/file-system/src/tests/destroyDuringWrite.test.ts` and
+the `busy -DESTROY-> destroyed` paths of the plugin lifecycle chart.
+
+## #76 — a removed entity stayed attached and an edit wrote it back — **FIXED** (2026-12-11)
+
+Saving a removal deleted the row but left the entity in the change tracker's attachments.
+Editing the old reference marked it dirty, and the next save sent an update for the deleted row.
+Upserting plugins (memory, Dexie, file-system) recreated it.
+
+Fixed in `ChangeTracker.mergeChanges`: once a save that removed entities succeeds, they are
+detached. This runs before the adds are merged, so a remove and re-add of one key in a single
+save keeps the new row. Pinned by `datastore/src/change-tracking/removedEntity.test.ts` and the
+`deleted` state of the entity change tracking chart.
+
+## #77 — an edit made while a save is in flight is reverted and never saved — **FIXED**
+
+With an asynchronous plugin, `entity.name = "v2"` between `saveChangesAsync()` and its
+completion is lost. `mergeChanges` merges the persisted row (still `v1`) back into the entity
+and `markPersisted` clears its tracked changes. The entity reads `v1` again, `hasChanges()` is
+false, and no later save sends `v2`. A synchronous plugin hides it, because its save finishes
+before the caller's next statement.
+
+**Fix:** this covers proxy collections only.
+- `getAttachmentsChanges` records the value of each changed path it sends. The record is keyed
+  by the serialized entity it hands out, so a preview or a second save keeps its own record.
+  (The update info object cannot be the key: `stripPreviousValues` replaces it.)
+- `afterPersist` passes the save's updates to `mergeChanges`, which finds what each entity sent.
+- A path is pending when it now holds something other than what was sent, or changed after.
+- With no pending path, the merge is the same as before.
+- With pending paths, the persisted row is merged with each pending root set to its value now.
+  Arrays and nested objects keep their references.
+- Each pending path stays in `changes`. Its `original` is the stored value, so the entity stays
+  dirty, the next save sends it, and `previous` reports the stored value.
+- Subscribers get the stored row, not the unsaved edit.
+- The new helpers live in `datastore/src/change-tracking/editsDuringSave.ts`.
+
+Its siblings #112 to #118 were fixed after it, by settling only what each save sent.
+
+Pinned by:
+- `datastore/src/change-tracking/editDuringSave.test.ts`: the former `it.failing` pair, now `it`.
+- The `editedWhileSaving -SAVED-> dirty` paths of the entity change tracking chart
+  (`ChangeTracker.chart.test.ts`), no longer marked as a known defect.
+- `editDuringSave.cases.test.ts`: the save lands, fails, is previewed mid-flight, or the row is
+  re-read; an edit set back to the sent value or the old value; another property; another
+  entity; a `markDirty()` entity edited in flight.
+- `editDuringSave.overlap.test.ts`: two saves landing in order, out of order, and with either
+  one failing.
+- `editDuringSave.nested.test.ts`: nested property, replaced object, array push and splice,
+  deleted optional property, an array reference taken before the save.
+- `editsDuringSave.test.ts`: the helpers on their own.
+
+## #78 — a re-query that landed after unsubscribe still called back — **FIXED** (2026-12-11)
+
+`DataBridge.subscribe` re-runs a live query on each change notification. When the result arrived
+after the caller had unsubscribed, the callback still ran with it.
+
+Fixed by gating the re-query's callback on the subscription still being open. Pinned by
+`datastore/src/data-access/subscriptionDispose.test.ts` and the
+`recomputing -DISPOSE-> abandoned -RESOLVE-> disposed` path of the live query chart.
+
+## #79 — a first result that lands after unsubscribe still calls back — **FIXED**
+
+A subscribed terminal (`toArray`, `first`, `count` and the rest) ran its first query outside
+the subscription, so unsubscribing did not stop that result. The framework bindings were not
+affected: `subscribeLiveQuery` in `core/src/results/liveQuery.ts` drops results once its
+`active` flag is off.
+
+**Fix:** each subscribed terminal call now opens its own gate
+(`datastore/src/queryable/subscriptionGate.ts`). The first query's callback passes through the
+gate. The unsubscribe the terminal returns shuts the gate, then stops the subscription. Re-queries
+are still gated by `DataBridge.subscribe`, as since #78. One live query used for two terminals
+keeps two gates, so stopping one does not stop the other.
+
+Covers `toArray`, `first`, `firstOrUndefined`, `some`, `every`, `count`, `distinct`, `toGroup`,
+`min`, `max` and `sum`. `every` joined the list with #108. `remove` holds no subscription since
+#109, so it has no gate to close.
+
+Pinned by:
+- `datastore/src/data-access/subscriptionDispose.test.ts`: the former `it.failing`, now run for
+  every terminal above, plus tests that a held or prompt first result still arrives while
+  subscribed, re-queries still arrive, a double unsubscribe is safe, two terminals on one live
+  query stop on their own, and a query that is not subscribed still calls back.
+- `datastore/src/queryable/subscriptionGate.test.ts`: the gate on its own.
+- The `loading -DISPOSE-> abandoned -RESOLVE-> disposed` paths of the live query chart
+  (`datastore/src/data-access/DataBridge.chart.test.ts`), no longer marked as a known defect.
+
+## #80 — a read that overlapped a write cached the rows from before it — **FIXED** (2026-12-11)
+
+`CacheDbPlugin` stored a missed read's rows when the inner read answered. A write cleared the
+schema's entries before and after it ran, but nothing tracked reads still in flight. So this order
+left old rows in the cache after the write had finished:
+
+```
+read R: miss ──► inner read sees old rows ───────────────────────► store old rows
+write W:          clear ──► inner write ──► clear ──► done
+```
+
+Every later read of that query was a hit on the old rows, until LRU eviction pushed the entry out.
+No error, and nothing on the write's side could tell.
+
+**Found by the T7 model** (`tooling/formal/tla/CacheInvalidation`). TLC finds the order above in
+seven steps with one read and one write. `MC_beforeFix.cfg` keeps the old design, and
+`CacheInvalidation.test.ts` asserts TLC still finds the violation there and passes `MC_small.cfg`.
+
+**Fix:** each schema has a generation token, replaced every time the schema is cleared. A read
+notes the token when it misses and stores its rows only if the token is unchanged when the inner
+read answers. So a read stores nothing if any write to its schema started or finished while it
+was in flight. Writes to other schemas do not stop it.
+
+Pinned by `core/src/plugins/CacheDbPlugin.schedule.test.ts`: a fixed `fc.schedulerFor` order
+replays the trace on the real plugin, and an `fc.scheduler` property checks that once every read
+and write has finished, a read returns what the store holds.
+
+## #81 — a version token that comes back lets a stale checked write through — **FIXED** (2026-12-25)
+
+`ConcurrencyDbPlugin` accepts an update when the stored `__version` equals the version this store
+last saw. That only proves nothing changed if a row never holds the same version twice. Two paths
+give a row a version it held before:
+
+1. **Remove and add again.** An add always starts at version 1.
+2. **An unchecked update.** A store with no observation for the row writes version 1. That is a
+   store that never read the row, or one retrying after a conflict without a re-read (pinned as
+   intended by `datastore/src/collections/OptimisticConcurrency.test.ts`).
+
+Either way, another store that read the row at that version earlier now passes the check:
+
+```
+store A: read v1 (balance 0) ─────────────────────────────────► update to 1: accepted
+store B:            read v1 ──► remove ──► add (balance 50, v1)
+```
+
+A's update was computed from a row that no longer exists, and B's 50 is overwritten with no error.
+In the second path the version also goes down (2 back to 1), so "the version only grows" is false too.
+
+**Found by the T3 model** (`tooling/formal/tla/OptimisticConcurrency`). `MC_small.cfg` passes when
+every update is checked and no row is removed and added again. `MC_reincarnation.cfg` and
+`MC_unchecked.cfg` turn each path on, and TLC finds a lost checked update in 12 and 16 steps.
+
+**Fix:** every add and every update writes a fresh token, so a row never holds the same token twice.
+- The token is a 21-character random string from `crypto.getRandomValues`
+  (`core/src/utilities/cryptoId.ts`). It never falls back to `Math.random`; without
+  `crypto.getRandomValues` the write throws.
+- The check is unchanged: the stored token must equal the one this store last saw.
+- The hidden `__version` property is now a string, so new SQL tables get a text column.
+- Rows from earlier releases keep their numeric version until their next write. The wrapper keeps
+  the value as read, so the number still matches by equality.
+- SQLite stores text in the old numeric column, so it needs nothing.
+- PostgreSQL (and PGlite) and MySQL do not check the column type. Users convert an old numeric
+  column themselves with the ALTER listed in `CHANGELOG.md`. Nothing migrates on its own. This is
+  a breaking change.
+
+**Model:** `OptimisticConcurrency.tla` has a `FreshTokens` constant. When it is on, every write takes
+the next unused token. `MC_small`, `MC_large`, `MC_reincarnation` and `MC_unchecked` turn it on and
+should pass `NoLostCheckedUpdate`. `VersionOnlyGrows` is dropped from the two configs with remove
+and add or unchecked writes, because a random token does not grow. `MC_reused_tokens.cfg` turns it
+off and must still violate `NoLostCheckedUpdate`.
+
+Pinned by:
+- `core/src/plugins/ConcurrencyDbPlugin.schedule.test.ts`: the two `it.failing` cases are now plain
+  `it`. The `fc.scheduler` property asserts the stored token instead of a count.
+- `core/src/plugins/ConcurrencyDbPlugin.model.test.ts`: the two `it.failing` cases are now plain
+  `it`. The model checks that the stored token changes exactly when a write is accepted.
+- `core/src/plugins/ConcurrencyDbPlugin.tokens.test.ts`: fresh tokens on add and update, the
+  unchecked and empty-delta paths, and an old numeric row that accepts a checked write and refuses
+  a stale one.
+- `core/src/utilities/cryptoId.test.ts`.
+- Old-table fixtures: `plugins/sqlite/src/tests/legacyNumericVersion.test.ts` (old numeric
+  column as is), `plugins/pglite/src/tests/legacyNumericVersion.test.ts` and
+  `tooling/e2e/src/mysqlLegacyNumericVersion.test.ts` (containers only; both after the ALTER).
+- `tooling/formal/tla/OptimisticConcurrency/OptimisticConcurrency.test.ts`.
+- `datastore/src/collections/wrapperStacking.test.ts` now expects a token, not `1`.
+
+## #82 — the in-process plugins add back a removed row on a checked update — **FIXED** (2026-12-11)
+
+`EphemeralDataPlugin.bulkPersist` (memory, file-system, browser-storage) checks a concurrency
+payload only when the row is still stored:
+
+```ts
+if (stored != null && stored[concurrency.column] !== concurrency.expected) {
+```
+
+So when store B removes a row and store A then saves an update it computed before the remove, A's
+save succeeds and `collection.update` writes the row back. B's remove is lost with no error. SQLite
+and PostgreSQL run `UPDATE ... WHERE id = ? AND "__version" = ?`, match zero rows, and reject the
+save, so the backends disagree.
+
+**Found while writing the T3 model**, which follows the SQL behaviour. Pinned by an `it.failing`
+test in `core/src/plugins/ConcurrencyDbPlugin.schedule.test.ts`.
+
+**Fix:** a missing row is now a conflict when the update carries a concurrency payload:
+`stored == null || stored[concurrency.column] !== concurrency.expected`. The test now runs as a
+normal `it`.
+
+## #83 — a view wrote after it was disposed when its write was queued behind another view's — **FIXED** (2026-12-11)
+
+`View` checks `isDisposed` before it reads and again when the read answers, so a reconcile in
+flight stops instead of writing (#67). But the write itself waits in the per-plugin chain behind
+other views' writes, and that wait was not checked:
+
+```
+view A: read answers ──► write queued ─────────────────────► write runs (A is disposed)
+view B: read answers ──► write runs ──► write lands
+caller:                        dispose A
+```
+
+So a disposed view still wrote once. When the whole store is disposed, that write reaches a plugin
+that has already closed, which is the failure #67 was about.
+
+**Found by the T8 model** (`tooling/formal/tla/ViewWrites`). `MC_beforeFix.cfg` keeps the old
+design, and `ViewWrites.test.ts` asserts TLC still finds the violation there and passes
+`MC_small.cfg`. An `fc.scheduler` test reproduced it on the real `View` with two views over one
+plugin.
+
+**Fix:** the queued work checks `isDisposed` when its turn comes and resolves without writing.
+
+Pinned by `datastore/src/views/View.schedule.test.ts`: a fixed `fc.schedulerFor` order replays the
+trace, and an `fc.scheduler` property checks that no view writes after its dispose.
+## #84 — an asynchronous pipeline failure hung the caller and threw into the processor — **FIXED** (2026-12-11)
+
+`TrampolinePipeline` and `WorkPipeline` reported a failure by throwing from the step callback,
+relying on the trampoline loop to catch it. That only works when the callback runs synchronously.
+When a processor calls back later (a timer, a promise, a driver callback), the loop has already
+exited. The throw became an uncaught exception in the processor's own code, and `done` was never
+called, so the caller waited forever.
+
+This was reachable in production through `WorkPipeline`. PouchDB's `bulkDocs` error path and
+`EphemeralDataPlugin`'s `collection.load` both call back asynchronously.
+
+Found by the fast-check property in `core/src/pipeline/TrampolinePipeline.properties.test.ts`.
+Fixed in `core/src/pipeline/TrampolinePipeline.ts`: when the trampoline is not running, the
+callback reports `done(currentData, error)` (or `done(Result.error(...))`) and returns.
+
+Pinned by three tests in `TrampolinePipeline.test.ts`: "reports an error a processor passes back
+asynchronously", "does not throw an asynchronous failure back into the processor" and "reports a
+work pipeline error a unit passes back asynchronously".
+
+## #85 — overlapping runs of one pipeline shared an error flag — **FIXED** (2026-12-11)
+
+`_hasErrored` lived on the instance and was reset at the start of each `filter()`. The datastore
+keeps one `prepareChanges` and one `afterPersist` pipeline per store, and the stress suite
+`s4-concurrency-one-store` names this risk. When two runs overlapped and one failed, the other
+stopped at its next step without calling `done`, so it hung. A new run starting also cleared an
+older run's flag.
+
+Found by the same property file as #84. Fixed by making the flag a local of each `filter()` call,
+in both classes. Pinned by "finishes a pending run when another run on the same instance fails"
+and its `WorkPipeline` twin.
+
+## #86 — a plain string starting with `renc1.` was stored unencrypted and could not be read back — **FIXED** (2026-12-11)
+
+`encryption().to` skipped any value that `isEnvelope` accepted, and `isEnvelope` only checks the
+prefix. So a plaintext such as `renc1.anything` was written to storage unencrypted, and `from`
+then threw "Malformed encrypted value" or "Could not decrypt". That row could no longer be read,
+and anyone who controls such a field can cause it.
+
+Found by the roundtrip property in `plugins/encryption/src/tests/transform.properties.test.ts`
+(shrunk to `"renc1."`). Fixed in `plugins/encryption/src/transform.ts`: a value passes through
+only if it is an envelope that decrypts with the keyring. Anything else is encrypted, so
+`from(to(x))` equals `x` for every string.
+
+Trade-off: a real envelope whose key has been removed from the keyring is now encrypted a second
+time instead of passed through. It still reads back as the same string.
+
+Pinned by "encrypts a plain string that only looks like an envelope" in `transform.test.ts`.
+
+## #87 — the JSON Schema listed nested properties at the root and required them there — **FIXED** (2026-12-11)
+
+`compiledSchemaToJsonSchema` walked `compiledSchema.properties`, which is flat: it holds every
+nested child beside its root. So `address: s.object({ street })` produced a root `street`
+property as well as `address.street`, and put `street` in the root `required` list. Every real
+entity with a nested object failed validation against the schema, because it has no root
+`street`. Two objects with a child of the same name made `required` hold a duplicate, which is
+not a valid JSON Schema at all — Ajv refuses to compile it. A nested child named like a root
+property (`customer.id` beside `id`) overwrote the root property's entry.
+
+Found by the property in `core/src/schema/utils/standardJsonSchema.properties.test.ts`, which
+validates generated entities with Ajv (draft 2020-12 and draft-07). The existing tests only looked
+at the nested property itself, never at the root.
+
+Fixed in `core/src/schema/utils/standardJsonSchema.ts`: the root loop skips any property with a
+parent. The object converter already renders children inside their parent.
+
+Pinned by "keeps nested properties out of the root properties and required list" in
+`standardJsonSchema.test.ts`.
+
+## #88 — a loose comparison coerced the literal the wrong way for string and boolean columns — **FIXED** (2026-12-11)
+
+For `==`, `!=` and the relational operators the parser converted the literal to the column's
+type. JavaScript does that for a number column, but against a string or boolean column it
+converts both sides to numbers instead. So the tree answered a different question:
+
+| filter | JavaScript | tree before the fix |
+| --- | --- | --- |
+| `x.name == 5`, name `"05"` | true | `name == "5"`, false |
+| `x.name > 5`, name `"10"` | true | `name > "5"`, false |
+| `x.isActive == 'true'` | false | `isActive == true`, true |
+| `x.isActive == 2` | false | `isActive == true`, true |
+
+Every backend runs the tree, so each one returned the wrong rows with no error.
+`specs/filter-expressions.md` said loose coercion matched JavaScript for numbers and strings; the
+string half was wrong.
+
+Found by the mixed-type property in `core/src/expressions/parser.properties.test.ts`, which
+evaluates each parsed tree against the closure it came from.
+
+Fixed in `resolvePairedValue` (`core/src/expressions/parser.ts`): when the converter would change
+the literal's type and the column is not a number, the comparison is refused, so it runs in memory
+and returns what JavaScript returns. A bound param is checked the same way when it is bound.
+Properties with a value serializer are unchanged.
+
+**Behaviour change.** `x.isActive == 'true'` used to match active rows and now matches none, as in
+JavaScript. Two tests asserted the old answer and were rewritten: "should refuse a boolean
+property compared loosely with a string" in `parser.test.ts`, and "refuses a number param against
+a String-typed property under a loose comparison" in `parserSurvivors.test.ts`.
+
+Pinned by `core/src/expressions/looseCoercion.test.ts`.
+
+## #89 — a string or number property standing alone compiled to a strict equality — **FIXED** (2026-12-11)
+
+`x => x.name` compiled to `name === "true"` and `x => x.age` to `age === 1`. JavaScript reads both
+as truthiness: a non-empty name, a non-zero age. The string form matched almost nothing.
+`specs/filter-expressions.md` listed it as "Verified; unfixed".
+
+Found by the token-soup property in `core/src/expressions/parser.properties.test.ts` (shrunk to
+`r.nick`).
+
+Fixed in `buildStandalone` (`core/src/expressions/parser.ts`): only a boolean property compiles to
+`=== true`. Any other property standing alone is refused and runs in memory. `.length` keeps its
+`> 0` form. `punctuation.test.ts` used `r.price = 10` to check that `=` is named in a rejection; the
+new refusal fired first, so the case now reads `(r.price === 10) = 10`.
+
+Pinned by the "a property standing alone as a condition" block in
+`core/src/expressions/looseCoercion.test.ts`.
+
+## #90 — a JSON column holding text with a top-level comma shifted every later row — **FIXED** (2026-12-11)
+
+The transfer codec joins a `json` column's texts into one document per chunk and parses it
+once (`core/src/transfer`). The texts are not checked one by one, by design. `JsonFiller`
+promised that "text that is not JSON poisons the chunk's document and the decoder reports
+it". That was false for a text holding a top-level comma: `'1,2'` followed by `'{"a":1}'`
+joined to `[1,2,{"a":1}]`, which parses. Row 0 decoded `1`, row 1 decoded `2`, and the real
+second value was dropped. The rows were silently wrong and nothing was reported.
+
+Found by the fast-check property "reports a json column holding one text that is not JSON"
+(counterexample `["1,2"]`).
+
+Fixed in `decodeChunk`: a parsed document must be an array with exactly one value per row,
+or the decoder throws `TransferJsonError` for that column, so the caller retries without a
+plan as it does for any text that is not JSON. Not covered: two or more texts in one chunk
+can still combine into a document of the right length (for example `'[1'`, `'2]'`, `'3,4'`).
+Closing that needs a parse per row, which the codec exists to avoid.
+
+Hardened in the same change, found while writing the decoder fuzz target: a damaged chunk
+(a row count that is not a whole number from 0 to `CHUNK_ROWS`, or a column whose data or null
+bitmap length does not match it) now throws "The transferred chunk is damaged: ...". Before,
+it threw a `RangeError`, returned rows holding `undefined`, or looped up to 2^32 times.
+
+Pinned in `core/src/transfer/codec.properties.test.ts` ("transfer codec regressions").
+
+## #91 — an epoch number outside the Date range decoded to Invalid Date — **FIXED** (2026-12-11)
+
+`toEpoch` in `core/src/transfer/fillers.ts` accepted any finite number for a `date-f64`
+column. A number beyond ±8.64e15 ms (for example 1e300 from an external writer) was written
+to the `Float64Array` and decoded as `Invalid Date`, so the raw value was lost. The filler's
+own contract says a date that cannot be represented sends the column to `clone` so the raw
+value survives, as it already did for an invalid `Date` and for text that does not parse.
+
+Found by the fast-check clone-fallback model property. Fixed by accepting a number only when
+`Math.abs(value) <= 8.64e15`. Pinned by regression cases for 1e300, -1e300 and 8.64e15 + 1,
+plus one showing ±8.64e15 itself stays `date-f64`.
+## Defects found by the `fc.commands` model tests (#92–#94)
+
+Found by the model tests in `tooling/test-utils/src/storeModel/` (one store against a plain `Map`
+model, per plugin), `datastore/src/change-tracking/ChangeTracker.model.test.ts`,
+`datastore/src/collection-builder/softDelete.model.test.ts` and
+`core/src/plugins/ConcurrencyDbPlugin.model.test.ts`. Each counterexample below is the one
+fast-check shrank to.
+
+### #92 — a re-read silently undid an unsaved edit in proxy mode — **FIXED** (2026-12-11)
+
+```ts
+const row = await store.rows.firstAsync(x => x._id === 'row-0');
+row.name = ' ';
+await store.rows.toArrayAsync();   // any query that returns the row
+row.name;                          // '' again; hasChanges() still true
+await store.saveChangesAsync();    // writes '' back
+```
+
+No other writer was involved. `ChangeTracker.resolve` merges every re-read into the canonical
+instance. Diff mode skips the merge while the entity has local edits; proxy mode did not. Its
+compare guard compared the stored row with the entity's CURRENT values, so any local edit made
+them differ and the merge copied the stored values over the edit. The proxy's change record was
+left saying the row was dirty, so the save then sent the stored values back.
+
+The same path undid a soft delete. `removeAsync` on a `.softDelete()` collection stamps
+`deletedAt` locally. Any query before the save put it back to `null`, and the row was never
+deleted.
+
+**Fix:** before merging into a dirty proxy entity, rebuild the entity as it was before the edits
+(`restoreOriginals`) and compare THAT with the stored row. If they are equal, nobody else changed
+the row and the local edits stand. If they differ, the existing behaviour is kept: the stored
+values win, which `rereadClearsValues.test.ts` asserts for a change made by another writer.
+
+Covered by `rereadClearsValues.test.ts` ("keeps an unsaved edit in proxy mode when nobody changed
+the stored row") and by the store and soft-delete models.
+
+### #93 — an addition edited before its save stayed dirty after it — **FIXED** (2026-12-11)
+
+```ts
+const [added] = await store.rows.addAsync({ _id: 'a', name: 'n', category: 'tools' });
+added.category = 'food';
+await store.saveChangesAsync();
+await store.hasChangesAsync();   // true: the proxy still records category as changed
+```
+
+`mergeChanges` reset the proxy's change record for updates (`markPersisted`, the #11 fix) but not
+for adds. Every later save re-sent the old edit, and a later re-read compared against the wrong
+"before" state, so #92's fix could not see that the row was unchanged. Fixed by calling
+`markPersisted` on each saved addition. Covered by
+`datastore/src/change-tracking/savedAdditionIsClean.test.ts`.
+
+### #94 — a row edited and then removed in one save came back — **FIXED** (2026-12-11)
+
+```ts
+row.name = 'edited';
+await store.rows.removeAsync(row);
+await store.saveChangesAsync();   // the removal AND an update are sent
+```
+
+Proxy and diff mode sent the row twice: once in `removes`, and once in `updates`, because the
+removal left the entity dirty. What happened next depended on the plugin:
+
+| Plugin | Result |
+| --- | --- |
+| dexie | the delete runs first, then the `put` writes the row back |
+| pouchdb | the tombstone and the update share a `_rev`; the save rejects with the error value `true`, after the delete was applied |
+| memory, sqlite | removed, by luck of statement order |
+
+Immutable mode was already right: `remove` drops the pending patch.
+
+**Fix:** three parts in `ChangeTracker`. `getAttachmentsChanges` skips a row queued for removal.
+`prepareRemovals` sends the row as it is stored (the proxy's originals, the diff snapshot, or the
+immutable canonical), so full-text search still removes the index rows for the old terms. And
+`mergeChanges` marks a removed row clean, so the next save does not send the skipped update and
+write the row back. Covered by `datastore/src/change-tracking/removedRowIsNotUpdated.test.ts` and
+the store model on every plugin.
+
+### Version token restarts at 1 — same defect as #81
+
+The `fc.commands` model of `ConcurrencyDbPlugin` found #81 independently: removing and re-adding a
+row, or an unchecked write, puts the version back to 1, so a stale checked save is accepted. Both
+paths are pinned in `core/src/plugins/ConcurrencyDbPlugin.model.test.ts`, now as plain tests that
+should pass with the #81 fix.
+
+## #95 — retrying dead letters replayed a change that a newer one had already replaced — **FIXED** (2026-12-11)
+
+Found by the TLA+ model of the unsynced queue (`tooling/formal/tla/UnsyncedQueue`, T1).
+
+The steps: remove row X; the server refuses it, so the queue dead-letters the remove. Add X
+again; that add is sent and confirmed. Later the app calls `retryDeadLetters()`. The old remove
+comes back to life, goes out, and the server deletes X. The newer add, which the caller was told
+had synced, is gone.
+
+**Cause:** a confirmed flush settles through `UnsyncedQueue.removeRows`, which removed only the
+rows the flush had sent. A dead row is never sent, so it outlived every newer change to its row.
+`removeMany` already retired older rows by `seq`, but nothing in the plugin calls it.
+
+**Fix:** `removeRows` now also retires every row for the same entity whose `seq` is at or below
+the newest confirmed `seq`, the same rule `removeMany` uses. A row enqueued after the flush read
+the queue has a higher `seq` and stays.
+
+Pinned by `HttpSwrDbPlugin.deadLetters.test.ts`, `UnsyncedQueue.observer.test.ts`, and a
+trace-checking scenario in `tooling/formal/src/trace/unsyncedQueue.trace.test.ts`.
+
+---
+
+## #96 — a retried dead letter stayed hidden behind the server's row — **FIXED** (2026-12-11)
+
+Found by the same model.
+
+Once a change is dead-lettered it stops shielding its row, so the next revalidate puts the
+server's copy back in the local store. That is correct. But `retryDeadLetters()` then made the
+change pending again without putting it back in the local store. Until the retry reached the
+server, the app showed the server's row while a different local change waited to be sent. Offline,
+that could last a long time.
+
+**Fix:** `retryDeadLetters()` writes the revived changes back into the local store before it
+flushes: the newest queued value for an update or add, and a removal for a remove. It holds the
+collection's store lock, so a revalidate cannot interleave. A collection with no known schema is
+skipped, and a store that refuses the write only logs a warning; the retry still goes out.
+
+Pinned by `HttpSwrDbPlugin.deadLetters.test.ts`.
+
+---
+
+## #97 — a revalidate could undo a save that was still being queued — **FIXED** (2026-12-11)
+
+Found by the TLA+ model of stale-while-revalidate sync (`tooling/formal/tla/SwrSync`, T2).
+
+A save wrote the local store under the collection's store lock, released the lock, and only then
+recorded the change in the unsynced queue. A revalidate that took the lock in that gap read the
+queue, found nothing to protect, and put the server's row back. An edit was reverted, a removed
+row came back, and an added row vanished, all before the caller got its ack. The queued change
+still went out later, so the next revalidate repaired it, but offline the local store showed the
+wrong row for as long as the device stayed offline.
+
+**Fix:** `bulkPersistAsync` now writes the local store and records the change in the queue inside
+the same store lock (`persistAndQueue`). A revalidate either runs before the save or sees the
+queued change.
+
+Pinned by `HttpSwrDbPlugin.races.test.ts`, which holds the queue write and lets the revalidate run.
+
+---
+
+## #98 — the echo of a flush overwrote an edit made while it was in flight — **FIXED** (2026-12-11)
+
+Found by the same model.
+
+With `translatePersistResponse`, a confirmed flush writes the rows the server returns into the
+local store. It did that for every returned row, including one the user had edited again while
+the request was out. The newer edit was still queued, but the local store showed the older row
+until the next flush.
+
+**Fix:** `reconcilePersistResponse` skips any returned row that still has a pending change in the
+queue. It reads the queue under the store lock, so a save cannot slip in between.
+
+Pinned by `HttpSwrDbPlugin.races.test.ts`.
+
+---
+
+## #99 — settling a conflict discarded an edit made while it was in flight — **FIXED** (2026-12-11)
+
+Found by the same model.
+
+A flush sent change A and the server answered 409. While the resolver ran, the user saved change
+B to the same row. The settler then applied the resolution for A: with `serverWins` it wrote the
+server's row over B in the local store; with `clientWins` or a merge it also requeued A, which
+replaced B's queue row. B was lost on both sides, and the caller had been told it saved.
+
+**Fix:** the settler now runs the resolution under the collection's store lock and first asks the
+queue whether a newer change for the row exists (`UnsyncedQueue.hasNewerChange`). If one does, it
+leaves the rows queued and records a failed attempt. The newer change goes out on the next flush
+and is settled against the server's row then.
+
+Pinned by `HttpSwrDbPlugin.races.test.ts` for `serverWins` and `clientWins`.
+
+---
+
+## #100 — a timed-out write that lands late can undo a newer one — **FIXED** (2026-12-25)
+
+Found by the TLA+ model of the unsynced queue (`MC_stale.cfg`) and reproduced against the real
+queue by trace checking and against `tooling/sync-server` by fault injection.
+
+A flush times out on the client, but the request is still on its way. The client sends the newer
+change for the same row, the server applies it, and then the old request arrives. Its opId has
+never been seen, so the server applies it too. An edit is reverted, or a removed row comes back,
+and the next revalidate copies the server's state into the local store. Every caller was told
+their writes succeeded.
+
+**Fix:** each change tells the server which older changes it replaces.
+- A queue row has a new optional column, `supersededOpIds`. A row written before it existed
+  loads as before and supersedes nothing.
+- When a newer change replaces a queued row of the same kind, the new row keeps the old row's opId
+  and the old row's own list.
+- When a flush coalesces an entity's rows into one change, that change also lists the opIds of the
+  other rows. The list never includes the change's own opId.
+- The POST body carries the union as `meta.supersededOpIds`. It is left out when empty, so the
+  body is byte-for-byte the same as before for every change that replaces nothing.
+- The write batcher (`mergeBodies`) unions the lists of the bodies it merges.
+- `tooling/sync-server` marks every superseded opId as seen before it applies the body, so the
+  late request is deduped as a replay.
+- Each row keeps at most the newest 64 superseded opIds (`SUPERSEDED_OP_ID_LIMIT`), about 2.3 KB.
+  A request older than 64 replaced edits of one row can still land late.
+- `seq` is not sent: it is a per-process counter, so it cannot order two tabs' writes.
+- A server that ignores the field works as before, the defect included. The server guide and the
+  replication README describe the field.
+
+**Model:** `UnsyncedQueue.tla` has a `Supersede` constant. Rows and units carry a `covers` set,
+an enqueue inherits it from the row it replaces, and the server adds it to `seen`.
+`MC_stale.cfg` turns it on and should pass. `MC_stale_unfixed.cfg` turns it off and must still
+violate `LocalKeepsIntent`.
+
+Pinned by:
+- `plugins/replication/src/faults.test.ts`: the `it.failing` case is now a plain `it`.
+- `tooling/formal/tla/UnsyncedQueue/UnsyncedQueue.test.ts`: `MC_stale.cfg` passes,
+  `MC_stale_unfixed.cfg` is violated.
+- `tooling/formal/src/trace/unsyncedQueue.trace.test.ts`: the late request is dropped after a newer
+  update and after a remove.
+- `plugins/replication/src/UnsyncedQueue.superseded.test.ts`, `supersededOpIds.test.ts`,
+  `httpUtils.batcher.test.ts`, the `bodyForUnits` cases in `queuedWrites.test.ts`, and the
+  superseded cases in `tooling/sync-server/src/server.test.ts`.
+
+---
+
+## #101 — a tab ignored changes from any tab opened after it — **FIXED** (2026-12-11)
+
+Found by the TLA+ model of cross-tab sync (`tooling/formal/tla/Broadcast`, T6).
+
+`SchemaSubscription` drops a message whose timestamp is earlier than the moment the subscription
+was created. Both stamps came from `performance.now()`, which counts from each tab's own time
+origin, so stamps from two tabs could not be compared. A message from a tab opened N ms after the
+receiving tab looked N ms older than it was. So a long-lived tab ignored every change from a newly
+opened tab, for as long as the gap between their opening times. Workers have the same problem.
+
+**Fix:** `broadcast.ts` stamps both with `performance.timeOrigin + performance.now()`, which every
+context measures against the same epoch, and falls back to `Date.now()`.
+
+Pinned by `core/src/schema/communication/broadcast.tabs.test.ts`, which loads one module copy per
+tab under different time origins, and by `MC_tabclock.cfg`.
+
+---
+
+## #102 — a mirror can end on an older value than the source — **FIXED** (2026-12-25)
+
+Found by the TLA+ model of the sync engine (`tooling/formal/tla/SyncEngine`, T5).
+
+`PluginSyncEngine` started each mirror write as soon as the source answered. Nothing ordered two
+writes to the same mirror. Two overlapping saves of one row could finish on the mirror in the
+opposite order from the source. The source then held the newer value and the mirror the older
+one, and every caller was told both saves succeeded. `OptimisticUpdatesDbPlugin` uses the engine
+with the durable source as its mirror, so after a reload the older value came back.
+
+**Fix:** each mirror orders its writes per row.
+- Each mirror keeps a chain per row, keyed by schema and the row's key values
+  (`rowWriteOrder.ts`). The keys come from the mirror's changes and the source's result, so an id
+  the source assigned is known (`mirrorRowKeys.ts`).
+- A mirror write waits for the earlier writes of every row it touches, in the order the source
+  answered. Writes of different rows still run side by side, so an HTTP mirror can still batch
+  quick saves of different rows.
+- A write with no row id (an empty save, or an add the source returned no id for) has nothing to
+  order and starts at once, as before.
+- A row leaves the chain when its last write settles, so the chain does not grow.
+- A failed, refused or timed-out write releases its rows; the next write of the row still runs.
+- The `onMirrorPersisted` hook runs inside the ordered write, so etag adoption also runs in row order.
+- Each mirror has its own chain: a slow mirror does not hold another.
+
+**Limits:**
+- A mirror call that timed out and applies later can still land after a newer write. The engine
+  cannot recall it. `MirrorsConverge` in the model also assumes every mirror answered ok.
+- With `pluginCallTimeoutMs: 0`, a mirror call that never answers holds later writes of the same
+  row on that mirror forever. Other rows are not held.
+- An `after-all` save now answers only after the earlier save of the same row settled on the mirror.
+
+Pinned by:
+- `PluginSyncEngine.scheduler.test.ts`: the convergence property, now with both saves updating one
+  row (was `it.failing` with empty saves).
+- `PluginSyncEngine.rowOrder.test.ts`: one row is held until the earlier save settles, different
+  rows and empty saves run side by side, a save of two rows waits for both, a refused or timed-out
+  write lets the next one run, mirrors are ordered apart, and an `after-source` answer is not held.
+- `rowWriteOrder.test.ts`: the chain, including that a settled row is forgotten and that an older
+  write settling does not release a row a newer write still holds.
+- `mirrorRowKeys.test.ts`: keys from adds, updates, removes and the source's result; no key for a
+  row without an id or a schema the event does not carry.
+- TLA+: no spec change. `MC_ordered.cfg` models the fix and already passes; `MC_unordered.cfg`
+  still shows the engine without ordering (its test title now says so).
+
+---
+
+## #103 — a schema whose only property is an identity key could not be enriched — **FIXED** (2026-12-11)
+
+`s.define("x", { id: s.string().key().identity() }).compile().postprocess({ id: "a" }, "diff")`
+threw `ReferenceError: enriched is not defined`. The identity handler assigns to `enriched`, but
+only the other handlers declared it, so a schema with nothing else never got the declaration. Every
+read, and every cross-tab receive, on such a schema crashed.
+
+**Found by** the TLA+ trace work on cross-tab sync (T6). **Fix:** the identity handler now makes
+sure the `enriched` object exists when the identity sits at the root. Pinned by
+`core/src/codegen/identityOnlySchema.test.ts`.
+
+---
+
+## #104 — a schema with an object marked as an identity does not compile — **FIXED** (2026-12-25)
+
+`s.define("x", { id: s.string().key(), owner: s.object({ name: s.string() }).identity() }).compile()`
+throws `Error finding code block for given path. Path: factory.function.enriched.object.enriched.[enriched.owner]`.
+`EnrichmentObjectIdentityHandler` stops the chain for an object identity without building the
+object, so the first child property has nowhere to go. `SchemaObject.identity()` is public, so any
+schema that uses it fails at compile.
+
+**Found by** mutation testing of `EnrichmentPrimitiveIdentityHandler` (codegen area): its
+`type != Object` check could not be tested, because no schema with an object identity compiles.
+
+**Fix:** an object cannot be an identity. The docs already said so.
+- `SchemaObject` no longer offers `identity()`.
+- `compile()` refuses any object marked as an identity, at any depth, before code generation. This
+  covers the `.from(...).identity()` path, which still type-checks. The error is
+  `identity() is declared on '<path>', which is an object. An identity must be a string or number property.`
+- `EnrichmentObjectIdentityHandler` is deleted, and the primitive identity handler no longer checks
+  for objects. Both only ever saw object identities.
+- The modifier list and matrix in `docs/concepts/schema/` no longer list `identity()` for objects.
+
+Pinned by `core/src/schema/objectIdentity.test.ts` (replaces the `it.failing` pin): no method on an
+object, the clear error for a root, nested and empty object through `from()`, and an object with no
+identity still compiles. `core/type-tests/objectIdentity.ts` checks that `identity` is gone from the
+`SchemaObject` type.
+
+## #105 — an optional literal property loses its allowed values — **FIXED** (2026-12-12)
+
+`s.number(1, 2).optional()` and `s.string("a", "b").optional()` drop their literals. The
+`SchemaBase` constructor copies other settings from the schema it wraps, but not `literals`. The
+enum is therefore missing from the property and from the JSON Schema built from it, and a schema
+rebuilt from that JSON accepts any value.
+
+**Found by** mutation testing of `standardJsonSchema.ts` (codegen area): the literals test only
+passed with the value marked required.
+
+**Fix:**
+- `SchemaBase` now takes the `literals` argument, else the wrapped schema's literals, else none.
+- `SchemaArray` always passes its own literals (none by default). An array no longer inherits from
+  the item schema it wraps. The item literals stay on `innerSchema`.
+- A nullable property with literals now lists `null` in its JSON Schema `enum`, for every target.
+  Without this, the enum would reject `null` once the literals came through.
+- Rebuilding a schema from JSON drops `null` from the enum before it makes the literals.
+
+Pinned by `core/src/schema/literalModifiers.test.ts`: literals through each modifier, arrays that
+never take item literals, the JSON Schema enum (with `null` for a nullable literal) and the round
+trip back from JSON.
+
+## #106 — a processor that caught its own callback's error hung the caller — **FIXED** (2026-12-12)
+
+The synchronous half of #84. When a processor reported an error while the trampoline was running,
+`TrampolinePipeline` and `WorkPipeline` still threw it out of the callback and relied on the loop
+to catch it. A processor that wraps its callback in `try`/`catch` (common around driver calls)
+caught that throw instead, the step returned as if it were waiting, and `done` was never called.
+
+**Found by** mutation testing (`tooling/stryker/collections.mjs`): the `isRunning === false` check
+survived as `true`. **Fix:** the callback now reports `done` and returns in both cases, so a
+reported error never throws into the processor. Pinned by "reports an error once when the
+processor swallows what its callback throws" in `TrampolinePipeline.test.ts` and the unit version
+in `TrampolinePipeline.work.test.ts`.
+
+## #107 — a foreign key is lost when another modifier is added after it — **FIXED** (2026-12-25)
+
+`SchemaForeignKey` sets `foreignKeyDefinition`, and it offers `identity()`, `default()`, `from()`
+and `tag()`. Each of these wraps it in a new schema, and the `SchemaBase` constructor does not copy
+`foreignKeyDefinition`. So `s.string().foreignKey(other, "id").default("x")` likely ends with no
+foreign key on the property.
+
+**Found by** reading `SchemaBase` while fixing #105. Not confirmed by a run.
+
+**Fix:**
+- The `SchemaBase` constructor now copies `foreignKeyDefinition` from the schema it wraps.
+- `SchemaArray` clears it, like `literals` in #105. An array never takes its items' foreign key.
+  The item keeps it on `innerSchema`.
+
+Pinned by `core/src/schema/foreignKeyModifiers.test.ts`: the foreign key through `identity()`,
+`default()`, `from()` and `tag()`, chains of them, number keys, a tracked computed, no foreign key
+on plain properties, and arrays that never take the item's foreign key.
+
+## #108 — a subscribed `every` returns no unsubscribe and never re-runs — **FIXED** (2026-12-25)
+
+`subscribe().every(...)` returns `undefined`, not an unsubscribe function. `every` returns what
+`_query` returns, and `_query` returns nothing (`SelectionQueryable.ts`). It also never calls
+`subscribeQuery`, so the result is not live: it runs once and does not re-run on change.
+
+**Found by** reading, while fixing #79. Not confirmed by a run.
+
+**Fix:** `every` now works like `some`. It opens a gate, runs the first query through it, and
+subscribes. Both the first result and each re-run are checked against the condition, so a re-run
+calls back with a boolean too. It returns the gate's unsubscribe. Without `subscribe()` it still
+runs once.
+
+Pinned by:
+- `datastore/src/data-access/subscribedEvery.test.ts`: returns a function, true when all rows
+  match, false when one does not, true for no rows, re-runs after a save (with and without
+  params), stops after unsubscribe, a double unsubscribe is safe, a failed read calls back with
+  the error, and an unsubscribed `every` still runs once.
+- `datastore/src/data-access/subscriptionDispose.test.ts`: `every` and `every` with params added
+  to the #79 terminal table.
+
+## #109 — a subscribed `remove` starts a subscription nobody can stop — **FIXED** (2026-12-25)
+
+`subscribe().remove(...)` calls `_remove`, which subscribes through `subscribeQuery`. `remove`
+returns `void` and drops that unsubscribe, so the subscription stays open for the life of the
+store. Every later change to the schema re-runs the query and calls the callback with the rows
+it finds, without removing them.
+
+**Found by** reading, while fixing #79. Not confirmed by a run.
+
+**Decision:** the docs never show `remove` after `subscribe()`, and its API reference says it
+returns `void`. No binding or example uses it. So `remove` now ignores `subscribe()`: it runs
+once, removes the matching rows, calls back once, and holds no subscription.
+
+**Fix:** `_remove` no longer calls `subscribeQuery`. The one-time read and removal are unchanged.
+
+Pinned by `datastore/src/data-access/subscribedRemove.test.ts`: removes every row, calls back
+with the removed rows, a filter and a filter with params remove only their rows, no rows calls
+back with none, no second callback after a later save, a matching row added later stays, a
+failed read calls back once with the error, and an unsubscribed `remove` behaves the same.
+
+## #110 — the docs list `identity()` on dates and booleans, which do not offer it — **FIXED** (2026-12-25)
+
+`docs/_snippets/code/from-docs/concepts/schema/schema-builder-reference/block-12.ts` (and its copy
+in `examples/from-docs/`) says `s.date().identity()` and `s.boolean().identity()` are available.
+`SchemaDate` and `SchemaBoolean` have no `identity()` method, so neither line type-checks. The
+`schema-api.md` matrix agrees with the code.
+
+**Found by** reading the docs while fixing #104. Not confirmed by a run.
+
+**Fix:** both copies of the snippet now list `identity()` on string and number only, and show
+date, boolean, object and array as not offering it. No test: these snippets have no imports and
+nothing type-checks them, and no page includes this one.
+
+## #111 — destroying a file-system collection while a save is writing brings the file back — **FIXED** (2026-12-25)
+
+`FileSystemDbCollection.save` writes a temp file and then renames it over the collection file.
+`destroy` does not wait for that write. If `destroy` unlinks the file while a save is between its
+write and its rename, the rename lands after the unlink and the file comes back with the rows from
+before the destroy. The next load reads them.
+
+Not reachable through `FileSystemPlugin.destroy`, which waits for writes in flight (#75) and drops
+the registry entry. The same wait-for-writes idea would work inside the collection.
+
+**Found by** reading, while fixing #74. Not confirmed by a run.
+
+**Fix:** `FileSystemDbCollection` now counts the saves in flight.
+- A destroy enters the `destroying` state at once, then waits until every save in flight has
+  answered. Only then does it check for the file and unlink it.
+- A save or load asked during that wait goes through `load`, so it waits for the destroy and
+  reads afresh, as in #74.
+- A failed save still lets the waiting destroy run.
+- #74's paths are unchanged: a destroy during a read waits for the read, and a failed unlink
+  restores the earlier state.
+
+Pinned by `plugins/file-system/src/tests/destroyDuringSave.test.ts`: the file does not come
+back, a fresh load ends empty, the save answers before the destroy, a file the save created is
+removed, two saves in flight are both waited for, a failed save still lets the destroy run, a
+load during the wait ends empty, and a save asked during a destroy runs after it, writes no
+destroyed rows, writes rows added later, and can be destroyed again.
+
+## #112 — an `add()` made while a save is in flight is never saved — **FIXED** (2026-12-25)
+
+`afterPersist` calls `clearChanges()` after the merge. It clears every pending addition,
+including one added after the save took its changes, and marks its slot `discarded`. Only
+happens when the save in flight has changes for the same collection.
+
+**Found by** reading, while fixing #77.
+
+**Fix:**
+- `prepareAdditions` records which pending additions each save sent, keyed by the array it
+  hands out.
+- `afterPersist` no longer calls `clearChanges()`. `mergeChanges` now takes the save's whole
+  changes and settles what that save sent.
+- An addition the save did not send stays pending, and its slot keeps accepting `update()`.
+- An addition the save sent but the plugin did not return is dropped, as before.
+- With no add made during the save, nothing is left pending, the same as before.
+- The helpers live in `datastore/src/change-tracking/settledChanges.ts`.
+
+Pinned by:
+- `datastore/src/change-tracking/addDuringSave.test.ts`: the former `it.failing`, now `it`;
+  the held save stores only what it sent; the add stays the one pending add; a failed save;
+  a second save held behind the first, landing in order and out of order; an add the save
+  sent next to one it did not; two adds; an immutable `update()` of the add after the save.
+- `settledChanges.test.ts`: the helpers on their own.
+
+## #113 — a `remove()` made while a save is in flight is never saved — **FIXED** (2026-12-25)
+
+`mergeChanges` detaches every entity in `this.removals`, and `clearChanges()` then empties the
+list. A removal queued after the save took its changes is never sent. The row stays stored, and
+the store no longer tracks it.
+
+**Found by** reading, while fixing #77.
+
+**Fix** (with #114):
+- `prepareRemovals` records which removals each save sent, keyed by the array it hands out.
+- `mergeChanges` detaches, settles and reports only those. A removal queued during the save
+  stays queued and attached, and the next save sends it.
+- With no removal queued during the save, every queued removal is settled, the same as before.
+
+Pinned by `datastore/src/change-tracking/removeDuringSave.test.ts`: the former `it.failing`,
+now `it`; the held save does not store it; it stays pending and attached; the next save
+detaches it; a failed save; a second save held behind the first, landing in order and out of
+order; a removal the save sent next to one it did not; removing the row the save was updating.
+
+## #114 — a `remove()` made while a save is in flight is reported to subscribers as removed — **FIXED** (2026-12-25)
+
+`mergeChanges` returns `this.removals` as the save's removals, and `afterPersist` sends them to
+subscribers. A removal queued after the save took its changes is reported although it was never
+sent. Same cause as #113.
+
+**Found by** reading, while fixing #77.
+
+**Fix:** the same change as #113. `mergeChanges` reports only the removals the save sent.
+
+Pinned by `removeDuringSave.test.ts`: the former `it.failing`, now `it`; the save that does send
+the removal reports it; a removal the save sent is reported.
+
+## #115 — an immutable `update()` made while a save is in flight is never saved — **FIXED** (2026-12-25)
+
+`clearChanges()` calls `immutable.clear()`, which drops every pending update. That includes one
+made after the save took its changes. For a row the save sent, `mergeChanges` also adopts the
+sent value as the canonical row.
+
+**Found by** reading, while fixing #77.
+
+**Fix:**
+- `getAttachmentsChanges` records the pending update it sent for each row, keyed by the
+  serialized entity it hands out.
+- `mergeChanges` no longer clears every pending update. It settles only the ones the save sent.
+- A row whose pending update is still the one sent goes clean, the same as before.
+- A row updated again during the save keeps what changed since the save, applied to the stored
+  row. That row is its new `original`, so `previous` reports the stored value.
+- A row first updated during the save is left pending.
+- `sameValue` (in `editsDuringSave.ts`) keeps a copied array or object from counting as a change.
+
+Pinned by:
+- `datastore/src/change-tracking/immutableUpdateDuringSave.test.ts`: the former `it.failing`,
+  now `it`; the held save stores only what it sent; `previous` is the stored value; a failed
+  save; a second save held behind the first; set back to the sent value; another row; another
+  property of the same row.
+- `ImmutableUpdates.settle.test.ts` and the `sameValue` cases in `editsDuringSave.test.ts`.
+
+## #116 — a diff-tracked edit made while a save is in flight is overwritten — **FIXED** (2026-12-25)
+
+A diff collection has no tracked paths. `mergeChanges` merges the persisted row over the
+caller's object, and `refreshSnapshot` makes that the new baseline. The later edit is gone and
+the entity reads clean. The #77 fix does not cover it, because it needs the paths a save sent.
+
+**Found by** reading, while fixing #77.
+
+**Fix:**
+- `getAttachmentsChanges` keeps the content hash it already computes for a dirty diff entity,
+  with the serialized entity it sends.
+- `mergeChanges` hashes the entity before merging. The same hash means no edit, and the merge is
+  the same as before. That one hash per sent diff entity is the only added work.
+- A different hash means an edit. Each root whose serialized value differs from what was sent
+  keeps its value now. The other roots take the stored row.
+- The stored row becomes the new baseline, so the entity stays dirty, the next save sends it,
+  and `previous` reports the stored value.
+
+Pinned by:
+- `datastore/src/change-tracking/diffEditDuringSave.test.ts`: the former `it.failing`, now `it`;
+  the held save stores only what it sent; the store has changes; `previous` is the stored
+  value; the next save stores it and goes clean; a failed save; a second save held behind the
+  first, landing in order and out of order; set back to the sent value; set back to the value
+  from before the save; another property, a nested property, an array push.
+- The `valueAtKey` cases in `editsDuringSave.test.ts`.
+
+## #117 — an edit to a row whose `add()` is in flight is lost — **FIXED** (2026-12-25)
+
+For an add, `mergeChanges` merges the returned row into the entity and calls `markPersisted`.
+An edit made after the save took its changes is overwritten and dropped. The #77 fix covers
+updates only.
+
+**Found by** reading, while fixing #77.
+
+**Fix:** this covers proxy collections, the pinned case.
+- `prepareAdditions` records the value of each changed path of an addition that was already
+  edited before the save, the same record #77 keeps for updates.
+- For each returned add, `mergeChanges` checks for a path changed since the save, with #77's
+  `pendingPaths`. With none, the merge is the same as before.
+- With one, the row is attached and merged the way #77 merges an update: each pending path
+  keeps its value, its `original` is the stored value, and the row stays dirty.
+- Subscribers get the stored row.
+
+Pinned by `datastore/src/change-tracking/editDuringAdd.test.ts`: the former `it.failing`, now
+`it`; the held add stores the value it sent; one pending update; `previous` is the stored value;
+the next save stores it and goes clean; a failed save; set back to the sent value; a nested
+property; an array push; an add edited before the save, with nothing after, another property
+after, and the same property again.
+
+## #118 — a `markDirty()` call made while a save is in flight is dropped — **FIXED** (2026-12-25)
+
+`mergeChanges` sets `changeType` to `notModified` for every row the save sent. A `markDirty()`
+made after the save took its changes is dropped, so the entity is not sent again. An entity
+with pending edits stays dirty through #77's fix; one with only `markDirty()` does not.
+
+**Found by** reading, while fixing #77.
+
+**Fix:**
+- Each attachment counts its `markDirty()` calls. `getAttachmentsChanges` records the count it
+  sent.
+- `mergeChanges` resets `changeType` only when the count is still the one sent. A call made
+  during the save leaves the entity marked, and the next save sends it.
+- An attachment replaced during the save starts a new count, so it can be sent once more.
+
+Pinned by `datastore/src/change-tracking/markDirtyDuringSave.test.ts`: the former `it.failing`,
+now `it`; the next save sends it as marked dirty and settles it; a failed save; a second save
+held behind the first, landing in order and out of order; an entity marked before the save and
+again during it; another entity marked during the save; an entity marked only before the save.
+
+The pins for #112 to #118 lived in `editDuringSave.siblings.test.ts`. Each moved to its own
+test file, and that file is gone.
+
+## #119 — a late request for a dead-lettered change can undo the change that retired it — **FIXED** (2026-12-25)
+
+A sibling of #100. A flush times out while its request is still on the way. The retry of the same
+change is then refused, so the row is dead-lettered. A newer change of another kind for the same
+row (for example an add after a refused remove) is confirmed and retires the dead row. The flush
+leaves dead rows out, so the newer change does not list the dead row's opId as superseded. When
+the first request lands, the server has not seen its opId and applies it.
+
+It needs a server that refuses a change once and then accepts the same change. The model does not
+check it: no config turns on both `StaleDelivery` and rejects with `LocalKeepsIntent`. A fix could
+also list the opIds of the dead rows a confirmed change retires.
+
+**Found by** reading, while fixing #100. Not confirmed by a run.
+
+**Fix:** a flushed change now also lists the dead rows it will retire.
+- `getUnsyncedEntitiesForFlush` keeps the entity's dead rows aside. A dead row is listed when
+  confirming the change would retire it: same collection and row, and a seq at or below the
+  change's. A dead row with no seq counts as oldest, as before.
+- The dead row's opId and its own superseded list join the change's `supersededOpIds`. The dead
+  row is still not sent and is not part of the unit's rows.
+- The 64 bound applies to the whole list, newest first. The wire format is unchanged, and a
+  change that retires no dead row sends the same body as before.
+- The server guide says the list can include a dead-lettered change.
+
+**Model:** `UnsyncedQueue.tla` has a `CoverDead` constant. With `Supersede` and `CoverDead` on, a
+unit also covers the dead rows its confirm retires. Every existing config sets it on.
+`MC_stale_dead.cfg` turns on stale delivery and one reject and should pass.
+`MC_stale_dead_unfixed.cfg` turns `CoverDead` off and should violate `LocalKeepsIntent`.
+Neither has been run.
+
+Pinned by:
+- `plugins/replication/src/UnsyncedQueue.deadSuperseded.test.ts`: the dead row is listed, with its
+  own list, newest first among pending rows, and not sent; a dead row newer than the change,
+  of another row or of another collection is not listed; a legacy dead row with no seq is
+  listed, one with no opId is not; only dead rows means no unit; the dead row is still retired
+  on confirm; the 64 bound holds with dead rows.
+- `plugins/replication/src/supersededOpIds.test.ts`: the `supersededByWinner` cases with retired
+  rows.
+- `plugins/replication/src/HttpSwrDbPlugin.deadLetters.test.ts`: the add that retires a
+  dead-lettered remove sends its opId in `meta.supersededOpIds`, and a plain add sends none.
+- `tooling/formal/src/trace/unsyncedQueue.trace.test.ts`: the late request for the dead remove
+  is dropped and the add stays.
+- `tooling/formal/tla/UnsyncedQueue/UnsyncedQueue.test.ts`: `MC_stale_dead.cfg` passes,
+  `MC_stale_dead_unfixed.cfg` is violated.
+
+## #120 — an array takes its item's other settings — **FIXED** (2026-12-25)
+
+`SchemaArray` passes the item schema to the `SchemaBase` constructor, which copies every setting
+from it. #105 and #107 clear `literals` and `foreignKeyDefinition` on the array. The rest still
+come through: `isOptional`, `isNullable`, `isKey`, `isIdentity`, `isReadonly`, `defaultValue`,
+`fromPropertyName`, `tags`, `indexes`, the serializers and others. So
+`s.array(s.string().optional())` is likely an optional array, and `s.array(s.string().default("x"))`
+an array whose default is `"x"`.
+
+**Found by** reading `SchemaArray` while fixing #107. Confirmed by reading: the copy is real.
+
+Most of these are reachable only from JavaScript or from code that builds modifiers by hand,
+because `s.array()` takes an item with no type-level modifiers. `tags`, `indexes`, `from`,
+`maxLength`, `dimensions`, and `isKey` through `s.string().key().tag("t").array()` are reachable
+from typed code.
+
+Nothing relied on the copy. The codegen handlers, the JSON Schema, the SQL column builders, the
+Dexie index seed and the `tooling/test-utils` generators read the item from `innerSchema`.
+
+**Fix:**
+- `SchemaArray` no longer passes its item to the `SchemaBase` constructor. An array starts with
+  every default. The item keeps all its settings on `innerSchema`.
+- One exception: `isSensitive`. A sensitive item still makes the array sensitive, so its values
+  stay hidden in logs, `.explain()`, telemetry and devtools. Dropping it would show them.
+- The explicit `foreignKeyDefinition = null` from #107 is gone; the default now covers it.
+
+Pinned by `core/src/schema/arrayItemSettings.test.ts`: each flag and value stays on the item and
+not the array, the compiled property is required, not nullable, read by its own name and not a
+key, the array's own modifiers still apply, an array with no item has every default, nested
+arrays keep settings two levels down, and sensitivity carries from the item.
+
+## #125 — a subscribed `some` re-runs with rows, not a boolean — **FIXED** (2026-12-25)
+
+`some` shapes its first result into a boolean, but it subscribes with the raw callback:
+`this.subscribeQuery<boolean>(d)` in `SelectionQueryable.ts`. A re-run returns the matching rows
+(at most one, from `take(1)`), and nothing turns them into `true` or `false`. So after a change
+the callback likely gets an array where it expects a boolean.
+
+`first` and `firstOrUndefined` shape their re-runs; `every` does since #108.
+
+**Found by** reading, while fixing #108. Not confirmed by a run.
+
+**Fix:** `some` now shapes its re-runs like `every` does since #108. One function turns the rows
+into `true` or `false`, or passes an error on. The first query and the subscription both call it.
+The subscription still goes through the #79 gate, and the re-run still has `take(1)` and the
+filter.
+
+Pinned by `datastore/src/data-access/subscribedSome.test.ts`: a re-run after a save calls back
+with `true`, not rows; true when a row matches; false for an empty collection; a re-run with no
+filter, after a removal, and with params; no re-run after unsubscribe; a failed read calls back
+with the error; and an unsubscribed `some` still runs once.
+
+## #126 — `.tag().array()` keeps the item's type-level modifiers — **FIXED** (2026-12-25)
+
+`SchemaTag.array()` returns `SchemaArray<typeof this, TModifiers>`, so the array keeps the item's
+modifier names in its type. `s.string().key().tag("t").array()` is typed with `"key"`, and
+`x.computed(...).tracked().tag("t").array()` with `"computed" | "unmapped"`, which leaves it out
+of the create type. Since #120 the array keeps none of these settings at run time, so the type
+and the value disagree. `s.array()` passes `never` and is not affected.
+
+**Found by** reading, while fixing #120. Not confirmed by a run. No code in the repository uses
+either chain.
+
+**Fix:** `SchemaTag.array()` now returns `SchemaArray<typeof this, never>`, like `s.array()`. The
+array's type starts with no modifiers, as its value does. The item keeps its own modifiers in the
+array's item type. The array's own modifiers, such as `.optional()` after `.array()`, still apply.
+A computed, tracked item has the modifier `"computed"` (tracking drops `"unmapped"`), so before the
+fix the array was left out of the create type; now it is required there, as at run time.
+
+This is a type-only change. Code that relied on such an array being typed as a key, or being left
+out of the create type, no longer compiles. Nothing in the repository does.
+
+Pinned by `core/type-tests/taggedArrayModifiers.ts` (checked by `npm run tsc` in `core`): a
+keyed and a plain tagged array have no modifiers, the item keeps `"key"`, an array's own
+`.optional()` applies, the keyed array is a required `string[]`, and the computed tracked array is
+in the create type and required there. A strict type check against core's source passes with the
+fix and fails four assertions without it.
+
+## #121 — a second save started while one is in flight sends the first save's adds again — **FIXED** (2026-12-25)
+
+`prepareAdditions` hands out every pending addition and leaves it pending until the save lands.
+A second save started before then sends the same additions again. The plugin inserts them twice,
+or refuses the duplicate key. When both land, the second echo has no pending addition to pair
+with, and `mergeChanges` throws "Cannot find internal addition". Removals and immutable updates
+are sent twice the same way, which is harmless for them. Not new with #112: `clearChanges()`
+behaved the same.
+
+**Found by** reading, while fixing #112.
+
+**Fix:**
+- The store now tells each collection when a save is sent and when it settles, through a small
+  `SaveLifecycle` in `datastore/src/saveLifecycle.ts`. A preview is never marked as sent.
+- When a save is sent, each addition it carries is marked as in flight on its unsaved-row slot.
+  When the save settles, landed or failed, the mark is cleared.
+- `prepareAdditions` leaves out an addition that is in flight, so a second save does not send it.
+- `reindex` keeps an in-flight addition under the key it was sent with, so its echo still finds
+  it after an edit made during the save.
+- With no save in flight, nothing is marked and the save is the same as before.
+- The helpers live in `datastore/src/change-tracking/sendingAdditions.ts`.
+
+Pinned by:
+- `datastore/src/change-tracking/secondSaveDuringSave.test.ts`: the second save does not send
+  the add; both land in order; out of order; the first fails; an add made after the first save
+  started is sent; a preview before the save; an identity-keyed add edited during the save.
+- `sendingAdditions.test.ts` (the helpers and pinned `reindex`) and `saveLifecycle.test.ts`.
+
+## #122 — a tag given to a change made while a save is in flight is dropped — **FIXED** (2026-12-25)
+
+`prepare` hands the save the collection's live `TagCollection`, and `afterPersist` disposes it.
+That clears the tags of every change, including ones made after the save took its changes. The
+change itself now stays pending (#112 to #118), but the next save sends it without its tag.
+
+**Found by** reading, while fixing #112 to #118.
+
+**Fix:**
+- `prepare` hands the save a copy of the tags.
+- When the save lands, each tag it sent is dropped from the live tags only when the row still
+  holds that same tag. Then the copy is emptied.
+- A tag given during the save stays, and the next save sends it.
+- A failed save drops nothing, the same as before.
+- The helpers live in `datastore/src/change-tracking/sentTags.ts`.
+
+Pinned by:
+- `datastore/src/change-tracking/tagDuringSave.test.ts`: the tag is sent with the next save; it
+  is not in the held save's tags; a tag given before the save is not sent again; it is sent
+  again after a failed save.
+- `sentTags.test.ts`: the helpers on their own.
+
+## #123 — an edit to an add in flight is lost on immutable and diff collections — **FIXED** (2026-12-25)
+
+The #117 fix covers proxy collections. On an immutable collection, `update()` of a row whose
+add is in flight replaces the pending addition. With a known key the echo is merged over the new
+value and the edit is lost. With an identity key the echo cannot find its addition and
+`mergeChanges` throws. On a diff collection the echo is merged over the caller's object.
+
+**Found by** reading, while fixing #117.
+
+**Fix:** builds on the in-flight mark from #121.
+- Immutable: `update()` of a row whose add is in flight no longer replaces the pending
+  addition, so the echo finds the value it sent. The slot keeps the newest value.
+- When the add lands, what changed since the sent value becomes a pending immutable update of the
+  stored row. Its `previous` is the stored value.
+- When the save fails, the newest value replaces the pending addition, and the next save adds it.
+- Diff: `prepareAdditions` keeps its own serialized copy of each add it sends. A plugin may change
+  the copy it is given, so that one is not used.
+- When the add lands, each root that differs from that copy keeps its value now, as #116 does for
+  an update. The stored row becomes the baseline, so the row stays dirty.
+- With no edit during the save, the merge is the same as before. A diff add costs one more
+  serialize per save.
+
+Pinned by:
+- `datastore/src/change-tracking/editDuringAddModes.test.ts`, immutable: the held add stores the
+  value it sent; one pending update; `previous` is the stored value; the next save stores it and
+  goes clean; later updates through either generation; two updates during the save; a failed
+  save; a second save held behind the first does not add it again; set back to the sent value;
+  an identity key; no update during the save.
+- The same file, diff: the edit keeps its value; the held add stores the value it sent; one
+  pending update; `previous` is the stored value; the next save stores it and goes clean; a
+  nested edit; set back to the sent value; a failed save; an identity key; no edit.
+- `changesSince` in `ImmutableUpdates.settle.test.ts`; `releaseSending` and `updatedWhileSending`
+  in `sendingAdditions.test.ts`; a sending slot in `settledChanges.test.ts`.
+
+## #124 — a `markDirty()` made during a save is dropped on an immutable or marked diff row — **FIXED** (2026-12-25)
+
+Two corners the #116 and #118 fixes do not reach:
+- An immutable row the save sent is attached again as `notModified`, so a `markDirty()` made
+  during the save is dropped.
+- A diff row that was marked dirty before the save is sent without its content hash, so an
+  edit made to it during the save is merged over, as #116 was.
+
+**Found by** reading, while fixing #116 and #118.
+
+**Fix:**
+- `getAttachmentsChanges` records the `markDirty()` count it sent with each immutable update, as
+  #118 does for the other rows.
+- When the update lands, the row is attached again as `markedDirty` if the count moved during
+  the save, and as `notModified` otherwise, the same as before.
+- A diff row sent as marked dirty now records its content hash too. When it lands, #116's check
+  finds an edit made during the save and keeps it.
+- That is one hash per marked diff row per save. Rows not marked are unchanged.
+
+Pinned by `datastore/src/change-tracking/markDirtyDuringSaveModes.test.ts`:
+- Immutable: the row saves again; the next save sends it as marked dirty and settles it; an
+  update made during the save as well; a row marked only before the save settles.
+- Diff: the edit keeps its value; the held save stores what it sent; one pending update; the next
+  save stores it and goes clean; set back to the sent value; a row marked before the save with no
+  edit settles; an edit made before the save is stored.
+
+## #127 — a diff-tracked edit during a save keeps a stale etag — **FIXED** (2026-12-25)
+
+A sibling of #116. `mergeChanges` finds the roots edited during a save by comparing the entity
+with the serialized entity the save sent. The in-process plugins stamp a new etag into that same
+object (`stampEtag` in `EphemeralDataPlugin.bulkPersist`). When a diff row with an etag is edited
+during the save, the etag root then reads as edited, so the entity keeps its old etag while the
+stored row has the new one. The next checked write may be refused as a conflict.
+
+**Found by** reading, while fixing #123. Confirmed by a run: the pins below failed before the fix.
+
+**Fix:** `getAttachmentsChanges` keeps its own serialized copy of each diff update it sends, as
+`prepareAdditions` does for a diff add (#123). The copy handed to the plugin may be changed by
+it, so it is no longer used to find edits. The etag root now reads as unedited, so the entity
+takes the etag the save stored. A diff update costs one more serialize per save.
+
+Pinned by:
+- `datastore/src/change-tracking/diffEtagDuringSave.test.ts`: the entity takes the stored etag;
+  the edit made during the save is kept; the next checked save stores it and goes clean.
 
 ## Orientation for a new session
 

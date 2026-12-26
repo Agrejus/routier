@@ -4,7 +4,7 @@
   <img src="https://routier.dev/routier.svg" alt="Routier" width="140" height="140" />
 </p>
 
-> **⚠️ Release Candidate** - This project is currently a release candidate. APIs may change between versions. Use with caution in production.
+> **Routier 1.0 is out.** The APIs are stable and follow semantic versioning. [See what's new in 1.0](https://routier.dev/getting-started/routier-1-0).
 
 A reactive data toolkit for building fast, local-first apps. Define schemas, create collections, use live queries, and make optimistic mutations with a plugin model for any storage.
 

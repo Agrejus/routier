@@ -5,6 +5,19 @@
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "source": "./src/index.ts",
+  "typesVersions": {
+    "*": {
+      "arbitraries/*": [
+        "src/arbitraries/*"
+      ],
+      "storeModel/*": [
+        "src/storeModel/*"
+      ],
+      "queryProperties": [
+        "src/queryProperties.ts"
+      ]
+    }
+  },
   "scripts": {
     "build:types": "tsc --emitDeclarationOnly",
     "build:bundle": "rspack build",
@@ -29,7 +42,7 @@
   ],
   "description": "Testing plugin for routier",
   "peerDependencies": {
-    "@routier/core": ">=0.10.0"
+    "@routier/core": ">=1.0.0"
   },
   "dependencies": {
     "@faker-js/faker": "^9.7.0"

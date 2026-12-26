@@ -1,7 +1,7 @@
 import { faker } from '@faker-js/faker';
 import { describe, it, expect, afterAll } from '@jest/globals';
 import { generateData, invokeCallback, seedData, wait } from '@routier/test-utils';
-import { CallbackResult, IDbPlugin, UnknownRecord, uuidv4 } from '@routier/core';
+import { IDbPlugin, UnknownRecord, uuidv4 } from '@routier/core';
 import { FileSystemPlugin } from '../FileSystemPlugin';
 import { TestDataStore } from './datastore/FileSystemDataStore';
 import path from "node:path"
@@ -21,7 +21,7 @@ const factory = (dbname?: string) => {
 describe("Product Tests", () => {
 
     afterAll(async () => {
-        await Promise.all(stores.map(x => x.destroyAsync()));
+        await Promise.all(stores.map(x => x.destroyAsync().catch((): void => undefined)));
     });
 
     describe('Save Operations', () => {
@@ -63,15 +63,18 @@ describe("Product Tests", () => {
 
             added.name = "test";
 
-            const found = await dataStore.products.firstOrUndefinedAsync(x => x.category === item.category);
+            const stored = await dataStore.products
+                .where(([x, p]) => x._id === p.id, { id: added._id })
+                .map(x => x.name)
+                .firstOrUndefinedAsync();
 
-            expect(found?.name).not.toEqual("test");
+            expect(stored).toBe(item.name);
 
             // Assert
             expect(response.aggregate.size).toBe(1);
             expect(added._id).toStrictEqual(expect.any(String));
             expect(added.category).toBe(item.category);
-            expect(added.name).toBe(item.name);
+            expect(added.name).toBe("test");
             expect(added.inStock).toBe(item.inStock);
             expect(added.price).toBe(item.price);
             expect(added.tags).toEqual(item.tags);

@@ -1,5 +1,5 @@
 import { decodeChunk, TransferPlan } from '@routier/core/transfer';
-import { CODED_READ, type CodedReadResponse } from './codedReads';
+import { CODED_READ, type CodedReadRequest, type CodedReadResponse } from './codedReads';
 
 /**
  * The main-thread half of the coded-read channel.
@@ -27,13 +27,42 @@ type Pending = {
     reject: (error: Error) => void;
     plan: TransferPlan;
     rows: unknown[];
+    seq: number;
+};
+
+type CodedReadWorker = {
+    postMessage(message: CodedReadRequest): void;
+    addEventListener(type: 'message', listener: (event: MessageEvent<unknown>) => void): void;
 };
 
 export type CodedReadChannel = {
     read(sql: string, params: readonly unknown[], plan: TransferPlan): Promise<unknown[]>;
 };
 
-export const codedReadChannel = (worker: Worker): CodedReadChannel => {
+type ChunkMessage = Extract<CodedReadResponse, { ok: true }>;
+
+const failureOf = (message: Exclude<CodedReadResponse, ChunkMessage>): Error =>
+    'unavailable' in message ? new CodedReadUnavailable(message.error) : new Error(message.error);
+
+const accept = (waiting: Pending, message: ChunkMessage): Error | null => {
+    if (message.seq !== waiting.seq) {
+        return new Error(`The worker's chunk ${message.seq} arrived where chunk ${waiting.seq} was due, so the result would have rows missing, repeated or out of order.`);
+    }
+
+    waiting.seq++;
+
+    try {
+        for (const row of decodeChunk(waiting.plan, message.chunk as never)) {
+            waiting.rows.push(row);
+        }
+    } catch (error) {
+        return error as Error;
+    }
+
+    return null;
+};
+
+export const codedReadChannel = (worker: CodedReadWorker): CodedReadChannel => {
     const pending = new Map<number, Pending>();
     let nextId = 0;
 
@@ -50,22 +79,20 @@ export const codedReadChannel = (worker: Worker): CodedReadChannel => {
             return;
         }
 
-        if (message.ok === false) {
+        const fail = (error: Error) => {
             pending.delete(message.id);
-            waiting.reject('unavailable' in message
-                ? new CodedReadUnavailable(message.error)
-                : new Error(message.error));
+            waiting.reject(error);
+        };
+
+        if (message.ok === false) {
+            fail(failureOf(message));
             return;
         }
 
-        try {
-            for (const row of decodeChunk(waiting.plan, message.chunk as never)) {
-                waiting.rows.push(row);
-            }
-        } catch (error) {
-            // Half a result is not a result; the accumulated chunks go with the entry.
-            pending.delete(message.id);
-            waiting.reject(error as Error);
+        const failure = accept(waiting, message);
+
+        if (failure != null) {
+            fail(failure);
             return;
         }
 
@@ -80,7 +107,7 @@ export const codedReadChannel = (worker: Worker): CodedReadChannel => {
             const id = nextId++;
 
             return new Promise<unknown[]>((resolve, reject) => {
-                pending.set(id, { resolve, reject, plan, rows: [] });
+                pending.set(id, { resolve, reject, plan, rows: [], seq: 0 });
                 worker.postMessage({ type: CODED_READ, id, sql, params, plan });
             });
         },

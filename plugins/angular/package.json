@@ -1,6 +1,6 @@
 {
     "name": "@routier/angular",
-    "version": "0.1.0",
+    "version": "1.0.0",
     "description": "Angular signals and Observables for Routier live queries",
     "private": false,
     "type": "module",
@@ -21,7 +21,7 @@
         "lint": "oxlint . --ignore-pattern \"**/*.test.*\""
     },
     "peerDependencies": {
-        "@routier/core": ">=0.10.0",
+        "@routier/core": ">=1.0.0",
         "@angular/core": ">=19.0.0",
         "rxjs": ">=7.4.0"
     },

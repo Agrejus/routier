@@ -57,7 +57,7 @@ The fluent TypeScript API is authoritative: an unavailable combination does not 
 | `.index(...names)` | ✓ | ✓ | ✓ | ✓ | — | ✓ | — | — |
 | `.distinct()` | ✓ | ✓ | ✓ | ✓ | — | — | — | — |
 | `.key()` | ✓ | ✓ | — | — | — | — | — | — |
-| `.identity()` | ✓ | ✓ | — | — | ✓ | — | — | — |
+| `.identity()` | ✓ | ✓ | — | — | — | — | — | — |
 | `.foreignKey(schema, property)` | ✓ | ✓ | — | — | — | — | — | — |
 | `.searchable()` | ✓ | — | — | — | — | — | — | — |
 | `.sensitive()` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | — | — |

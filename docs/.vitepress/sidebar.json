@@ -3,6 +3,10 @@
     "text": "Getting Started",
     "items": [
       {
+        "text": "Routier 1.0",
+        "link": "/getting-started/routier-1-0"
+      },
+      {
         "text": "Installation",
         "link": "/getting-started/installation"
       },
@@ -161,6 +165,10 @@
       {
         "text": "Performance",
         "link": "/concepts/performance"
+      },
+      {
+        "text": "Lifecycle Charts",
+        "link": "/concepts/lifecycle-charts"
       },
       {
         "text": "Schema",

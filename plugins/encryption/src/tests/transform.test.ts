@@ -48,6 +48,12 @@ describe('encryption as a transform', () => {
         expect(cipher.comparable).toBe('equality');
     });
 
+    it.each([{}, { searchable: true }])('declares the value sensitive with options %j', async (options) => {
+        const cipher = encryption(await keyring(), options);
+
+        expect(cipher.sensitive).toBe(true);
+    });
+
     it('round-trips a string', async () => {
         const cipher = encryption(await keyring());
         const stored = await cipher.to('123-45-6789', {});
@@ -82,6 +88,14 @@ describe('encryption as a transform', () => {
         const once = await cipher.to('secret', {});
 
         expect(await cipher.to(once, {})).toBe(once);
+    });
+
+    it('encrypts a plain string that only looks like an envelope', async () => {
+        const cipher = encryption(await keyring());
+        const stored = await cipher.to('renc1.not.an.envelope', {});
+
+        expect(stored).not.toBe('renc1.not.an.envelope');
+        expect(await cipher.from?.(stored)).toBe('renc1.not.an.envelope');
     });
 
     it('passes through a value written before encryption was switched on', async () => {

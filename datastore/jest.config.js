@@ -17,6 +17,8 @@ module.exports = {
     moduleNameMapper: {
         '^@routier/core$': path.resolve(__dirname, '../core/src/index.ts'),
         '^@routier/core/(.*)$': path.resolve(__dirname, '../core/src/$1'),
+        '^@routier/datastore$': path.resolve(__dirname, 'src/index.ts'),
+        '^@routier/datastore/(.*)$': path.resolve(__dirname, 'src/$1'),
         '^@routier/memory-plugin$': path.resolve(__dirname, '../plugins/memory/src/index.ts'),
         '^@routier/test-utils$': path.resolve(__dirname, '../tooling/test-utils/src/index.ts')
     },

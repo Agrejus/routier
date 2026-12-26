@@ -6,6 +6,7 @@ import { QueryOptionName } from "@routier/core/plugins";
 import { IdType } from "@routier/core/schema";
 import { CollectionDependencies, RequestContext } from "../collections/types";
 import { Explainable } from "./explained";
+import { createSubscriptionGate, SubscriptionGate } from "./subscriptionGate";
 export class SelectionQueryable<Root extends {}, Shape, U, E extends boolean = false> extends QueryableExecutor<Root, Shape> {
 
     constructor(dependencies: CollectionDependencies<Root>, request: RequestContext<Root>) {
@@ -59,9 +60,10 @@ export class SelectionQueryable<Root extends {}, Shape, U, E extends boolean = f
 
     toArray(done: CallbackResult<Explainable<E, Shape[]>>): U {
         const d = this.deliver<Shape[]>(done);
+        const gate = createSubscriptionGate();
 
-        this.getData(d);
-        return this.subscribeQuery<Shape[]>(d) as U;
+        this.getData(gate.whileOpen(d));
+        return gate.close(this.subscribeQuery<Shape[]>(d)) as U;
     }
 
     first(expression: Filter<Shape>, done: CallbackResult<Explainable<E, Shape>>): U;
@@ -87,6 +89,7 @@ export class SelectionQueryable<Root extends {}, Shape, U, E extends boolean = f
 
             return r[0];
         }
+        const gate = createSubscriptionGate();
 
         this._query<P, Shape>({
             doneOrSelector: doneOrExpression,
@@ -107,7 +110,7 @@ export class SelectionQueryable<Root extends {}, Shape, U, E extends boolean = f
             }
 
             d(Result.success(result));
-        });
+        }, gate);
 
         const d = this.deliver<Shape>(done != null ? done : paramsOrDone != null ? paramsOrDone as CallbackResult<Shape> : doneOrExpression as CallbackResult<Shape>);
         const subscription = this.subscribeQuery<Shape[]>((r) => {
@@ -120,10 +123,10 @@ export class SelectionQueryable<Root extends {}, Shape, U, E extends boolean = f
             const result = shaper(r.data);
 
             d(Result.success(result))
-        }) as U;
+        });
 
         restore();
-        return subscription;
+        return gate.close(subscription) as U;
     }
 
     firstOrUndefined(expression: Filter<Shape>, done: CallbackResult<Explainable<E, Shape | undefined>>): U;
@@ -141,6 +144,7 @@ export class SelectionQueryable<Root extends {}, Shape, U, E extends boolean = f
         })
 
         this.request.queryOptions.add("take", 1); // ensure we only select 1 record
+        const gate = createSubscriptionGate();
 
         this._query<P, Shape>({
             doneOrSelector: doneOrExpression,
@@ -160,7 +164,7 @@ export class SelectionQueryable<Root extends {}, Shape, U, E extends boolean = f
 
 
             d(Result.success(r.data[0]));
-        });
+        }, gate);
 
         const d = this.deliver<Shape>(done != null ? done : paramsOrDone != null ? paramsOrDone as CallbackResult<Shape> : doneOrExpression as CallbackResult<Shape>);
         const subscription = this.subscribeQuery<Shape[]>((r) => {
@@ -175,10 +179,10 @@ export class SelectionQueryable<Root extends {}, Shape, U, E extends boolean = f
             }
 
             d(Result.success(r.data[0]));
-        }) as U;
+        });
 
         restore();
-        return subscription;
+        return gate.close(subscription) as U;
     }
 
     some(expression: Filter<Shape>, done: CallbackResult<Explainable<E, boolean>>): U;
@@ -188,70 +192,66 @@ export class SelectionQueryable<Root extends {}, Shape, U, E extends boolean = f
 
         const restore = this.request.queryOptions.snapshot();
 
-        // Need to set the filter before we take one
         this._setQueryExpression({
             doneOrSelector: doneOrExpression,
             done,
             paramsOrDone
         })
 
-        this.request.queryOptions.add("take", 1); // ensure we only select 1 record
+        this.request.queryOptions.add("take", 1);
 
-        const shaper = (r: Shape[]) => r.length > 0;
-
-        this._query<P, boolean>({
-            doneOrSelector: doneOrExpression,
-            done,
-            paramsOrDone
-        }, (d, r) => {
+        const shape = (d: CallbackResult<boolean>, r: ResultType<Shape[]>) => {
 
             if (r.ok === Result.ERROR) {
                 d(r);
                 return;
             }
 
-            d(Result.success(shaper(r.data)))
-        });
+            d(Result.success(r.data.length > 0));
+        };
+        const gate = createSubscriptionGate();
+
+        this._query<P, boolean>({
+            doneOrSelector: doneOrExpression,
+            done,
+            paramsOrDone
+        }, shape, gate);
 
         const d = this.deliver<boolean>(done != null ? done : paramsOrDone != null ? paramsOrDone as CallbackResult<boolean> : doneOrExpression as CallbackResult<boolean>);
-        const subscription = this.subscribeQuery<boolean>(d) as U;
+        const subscription = this.subscribeQuery<Shape[]>((r) => shape(d, r));
 
         restore();
-        return subscription;
+        return gate.close(subscription) as U;
     }
 
     every(expression: Filter<Shape>, done: CallbackResult<Explainable<E, boolean>>): U;
     every<P extends {}>(expression: ParamsFilter<Shape, P>, params: P, done: CallbackResult<Explainable<E, boolean>>): U;
     every<P extends {} = never>(expression: Filter<Shape> | ParamsFilter<Shape, P> | CallbackResult<Explainable<E, boolean>>, paramsOrDone?: P | CallbackResult<Explainable<E, boolean>>, done?: CallbackResult<Explainable<E, boolean>>): U {
 
-        // Need to select everything
         const coalescedDone = (done != null ? done : paramsOrDone) as CallbackResult<Explainable<E, boolean>>;
+        const matches: Filter<Shape> = done != null
+            ? (row) => (expression as ParamsFilter<Shape, P>)([row, paramsOrDone as P])
+            : expression as Filter<Shape>;
 
-        return this._query<P, boolean>({
-            doneOrSelector: coalescedDone
-        }, (d, r) => {
+        const shape = (d: CallbackResult<boolean>, r: ResultType<Shape[]>) => {
 
             if (r.ok === Result.ERROR) {
                 d(r);
                 return;
             }
 
-            if (done != null) {
-                // params query
-                const params = paramsOrDone as P
-                const paramsExpression = expression as ParamsFilter<Shape, P>;
-                const result = r.data.filter(w => paramsExpression([w, params]));
+            d(Result.success(r.data.every(row => matches(row))));
+        };
+        const gate = createSubscriptionGate();
 
-                d(Result.success(result.length === r.data.length));
-                return;
-            }
+        this._query<P, boolean>({
+            doneOrSelector: coalescedDone
+        }, shape, gate);
 
-            // regular query
-            const regularExpression = expression as Filter<Shape>;
-            const result = r.data.filter(regularExpression);
+        const d = this.deliver<boolean>(coalescedDone);
+        const subscription = this.subscribeQuery<Shape[]>((r) => shape(d, r));
 
-            d(Result.success(result.length === r.data.length));
-        }) as U;
+        return gate.close(subscription) as U;
     }
 
     min(selector: GenericFunction<Shape, number>, done: CallbackResult<Explainable<E, number>>): U {
@@ -274,9 +274,10 @@ export class SelectionQueryable<Root extends {}, Shape, U, E extends boolean = f
 
         const d = this.deliver<number>(done);
 
-        this.getData<number>(d);
+        const gate = createSubscriptionGate();
+        this.getData<number>(gate.whileOpen(d));
 
-        const result = this.subscribeQuery<number>(d) as U;
+        const result = gate.close(this.subscribeQuery<number>(d)) as U;
         restore();
         return result;
     }
@@ -288,9 +289,10 @@ export class SelectionQueryable<Root extends {}, Shape, U, E extends boolean = f
 
         const d = this.deliver<Shape[]>(done);
 
-        this.getData<Shape[]>(d);
+        const gate = createSubscriptionGate();
+        this.getData<Shape[]>(gate.whileOpen(d));
 
-        const result = this.subscribeQuery<Shape[]>(d) as U;
+        const result = gate.close(this.subscribeQuery<Shape[]>(d)) as U;
         restore();
         return result;
     }
@@ -302,9 +304,10 @@ export class SelectionQueryable<Root extends {}, Shape, U, E extends boolean = f
 
         const d = this.deliver<Record<R, Shape[]>>(done);
 
-        this.getData<Record<R, Shape[]>>(d);
+        const gate = createSubscriptionGate();
+        this.getData<Record<R, Shape[]>>(gate.whileOpen(d));
 
-        const result = this.subscribeQuery<Record<R, Shape[]>>(d) as U;
+        const result = gate.close(this.subscribeQuery<Record<R, Shape[]>>(d)) as U;
         restore();
         return result;
     }
@@ -350,27 +353,27 @@ export class SelectionQueryable<Root extends {}, Shape, U, E extends boolean = f
         doneOrSelector: Filter<Shape> | ParamsFilter<Shape, P> | CallbackResult<Explainable<E, R>>,
         paramsOrDone?: P | CallbackResult<Explainable<E, R>>,
         done?: CallbackResult<Explainable<E, R>>
-    }, resolve: (done: CallbackResult<R>, data: ResultType<Shape[]>, error?: any) => void) {
+    }, resolve: (done: CallbackResult<R>, data: ResultType<Shape[]>, error?: any) => void, gate: SubscriptionGate) {
 
         const { doneOrSelector: doneOrExpression, done, paramsOrDone } = options;
 
         if (done == null && paramsOrDone == null) {
             // empty query
             const d = this.deliver<R>(doneOrExpression as CallbackResult<R>);
-            this.getData<Shape[]>((r) => resolve(d, r));
+            this.getData<Shape[]>(gate.whileOpen((r) => resolve(d, r)));
             return;
         }
 
         if (done != null) {
             // params query
             const d = this.deliver<R>(done);
-            this.getData<Shape[]>((r) => resolve(d, r));
+            this.getData<Shape[]>(gate.whileOpen((r) => resolve(d, r)));
             return;
         }
 
         // regular query
         const d = this.deliver<R>(paramsOrDone as CallbackResult<R>);
-        this.getData<Shape[]>((r) => resolve(d, r));
+        this.getData<Shape[]>(gate.whileOpen((r) => resolve(d, r)));
     }
 
     private _aggregateFunction(selector: GenericFunction<Shape, number>, name: QueryOptionName, done: CallbackResult<Explainable<E, number>>) {
@@ -381,8 +384,9 @@ export class SelectionQueryable<Root extends {}, Shape, U, E extends boolean = f
         this.request.queryOptions.add(name, true);
 
         const d = this.deliver<number>(done);
+        const gate = createSubscriptionGate();
 
-        this.getData<number>((result) => {
+        this.getData<number>(gate.whileOpen((result) => {
 
             if (result.ok === "error") {
                 return d(result);
@@ -393,11 +397,11 @@ export class SelectionQueryable<Root extends {}, Shape, U, E extends boolean = f
             }
 
             return d(result);
-        });
+        }));
 
-        const subscription = this.subscribeQuery<number>(d) as U;
+        const subscription = this.subscribeQuery<number>(d);
 
         restore();
-        return subscription;
+        return gate.close(subscription) as U;
     }
 }

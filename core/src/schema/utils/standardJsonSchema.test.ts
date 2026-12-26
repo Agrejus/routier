@@ -78,6 +78,19 @@ describe('Standard JSON Schema', () => {
             expect((addressProp.properties as Record<string, unknown>).street).toBeDefined();
         });
 
+        it('keeps nested properties out of the root properties and required list', () => {
+            const schema = s.define('users', {
+                id: s.string().key(),
+                home: s.object({ street: s.string() }),
+                work: s.object({ street: s.string() })
+            }).compile();
+
+            const jsonSchema = compiledSchemaToJsonSchema(schema, 'draft-2020-12', false);
+
+            expect(Object.keys(jsonSchema.properties as Record<string, unknown>)).toEqual(['id', 'home', 'work']);
+            expect(jsonSchema.required).toEqual(['id', 'home', 'work']);
+        });
+
         it('should handle arrays', () => {
             const schema = s.define('users', {
                 id: s.string().key(),

@@ -28,6 +28,7 @@ export type ConflictSettlerDependencies = {
     applyRow: (schema: CompiledSchema<UnknownRecord>, row: ResolvedRow) => Promise<void>;
     onEvent?: (event: SyncEvent) => void;
     flushSoon: () => void;
+    exclusive?: (collectionName: string, work: () => Promise<DeliveryOutcome>) => Promise<DeliveryOutcome>;
 };
 
 type Schema = CompiledSchema<UnknownRecord>;
@@ -132,6 +133,7 @@ export const createConflictSettler = (
     dependencies: ConflictSettlerDependencies
 ): ConflictSettler => {
     const { queue, onEvent } = dependencies;
+    const exclusive = dependencies.exclusive ?? ((_collectionName, work) => work());
 
     const resolved = (collectionName: string, outcome: 'merged' | 'server' | 'deferred') =>
         emitEvent(onEvent, { type: 'conflict-resolved', collectionName, outcome });
@@ -140,6 +142,11 @@ export const createConflictSettler = (
         if (isDeferred(resolution)) {
             await queue.recordFailedAttempt(unit.rows);
             resolved(collectionName, 'deferred');
+            return STILL_QUEUED;
+        }
+
+        if (await queue.hasNewerChange(unit.rows)) {
+            await queue.recordFailedAttempt(unit.rows);
             return STILL_QUEUED;
         }
 
@@ -194,7 +201,7 @@ export const createConflictSettler = (
             return 'reject';
         }
 
-        return applyResolution(collectionName, schema, unit, local, remote, resolution);
+        return exclusive(collectionName, () => applyResolution(collectionName, schema, unit, local, remote, resolution));
     };
 
     return {

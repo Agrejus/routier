@@ -137,6 +137,7 @@ export const queueMirrorSchema = s
         seq: s.number().optional(),
         payloadJson: s.string().optional(),
         baseJson: s.string().optional(),
+        supersededOpIds: s.string().optional(),
     })
     .compile();
 
@@ -153,6 +154,7 @@ export interface QueueMirrorRow {
     seq?: number;
     payloadJson?: string;
     baseJson?: string;
+    supersededOpIds?: string;
 }
 
 /** A minimal two-column collection used by most tests. */

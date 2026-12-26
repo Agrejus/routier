@@ -119,6 +119,10 @@ export abstract class CollectionBase<TEntity extends {}, TStore = unknown> imple
 
         this.dependencies.pipelines.prepareChanges.pipe(this.prepare.bind(this));
         this.dependencies.pipelines.afterPersist.pipe(this.afterPersist.bind(this));
+        this.dependencies.pipelines.saves.listen({
+            sending: changes => this.dependencies.changeTracker.beginSave(this.sentAddsOf(changes)),
+            settled: changes => this.dependencies.changeTracker.endSave(this.sentAddsOf(changes)),
+        });
 
         // Bind all public methods to ensure 'this' context is preserved
         this.hasChanges = this.hasChanges.bind(this);
@@ -197,6 +201,10 @@ export abstract class CollectionBase<TEntity extends {}, TStore = unknown> imple
         return result;
     }
 
+    private sentAddsOf(changes: BulkPersistChanges) {
+        return changes.get<TEntity>(this.dependencies.schema.id)?.adds ?? [];
+    }
+
     protected afterPersist(result: PartialResultType<{ changes: BulkPersistChanges, result: BulkPersistResult }>, done: CallbackPartialResult<{ changes: BulkPersistChanges, result: BulkPersistResult }>) {
 
         try {
@@ -216,17 +224,11 @@ export abstract class CollectionBase<TEntity extends {}, TStore = unknown> imple
                 return;
             }
 
-            // destroy tags and let go of the references
-            changes.tags[Symbol.dispose]();
+            this.dependencies.changeTracker.tags.settle(changes.tags);
 
             assertIsNotNull(resolvedChanges, "Could not find resolved changes during afterPersist operation");
 
-            // Merge changes will unpause any change tracking that was paused previously
-            // We should be more declarative about this 
-            const { updates, adds, removals } = this.dependencies.changeTracker.mergeChanges(resolvedChanges);
-
-            // clear after we merge changes
-            this.dependencies.changeTracker.clearChanges();
+            const { updates, adds, removals } = this.dependencies.changeTracker.mergeChanges(resolvedChanges, changes);
 
             // Only create and send if there are actual changes
             if (updates.length > 0 || adds.length > 0 || removals.length > 0) {
@@ -296,7 +298,7 @@ export abstract class CollectionBase<TEntity extends {}, TStore = unknown> imple
 
             assertIsNotNull(tags, "Could not find tag collection during prepare operation");
 
-            changes.tags = tags;
+            changes.tags = this.dependencies.changeTracker.tags.sendable();
             changes.adds = this.dependencies.changeTracker.prepareAdditions();
             changes.updates = this.dependencies.changeTracker.getAttachmentsChanges();
             changes.removes = this.dependencies.changeTracker.prepareRemovals();

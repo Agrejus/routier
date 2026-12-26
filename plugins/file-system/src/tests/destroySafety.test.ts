@@ -1,26 +1,33 @@
-import { describe, expect, it } from '@jest/globals';
+import { afterEach, describe, expect, it, jest } from '@jest/globals';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { uuidv4 } from '@routier/core';
+import { SchemaCollection } from '@routier/core/collections';
+import { DbPluginEvent } from '@routier/core/plugins';
+import { PluginEventResultType } from '@routier/core/results';
 import { FileSystemPlugin } from '../FileSystemPlugin';
 
-/**
- * destroy() removes a database recursively, because a database is a directory of
- * per-collection JSON files. These tests pin the blast radius of that delete.
- *
- * The recursion is necessary — the previous non-recursive unlink could never succeed on a
- * directory, so destroy silently never worked — but it also means a bad path is now
- * genuinely destructive rather than merely failing. Everything below exists to keep that
- * from regressing.
- */
-
-const destroyEvent = () => ({ id: uuidv4(), schemas: undefined, source: 'test', action: 'destroy' }) as any;
+const destroyEvent = (): DbPluginEvent => ({ id: uuidv4(), schemas: new SchemaCollection(), source: 'test', action: 'destroy' });
 
 const destroy = (plugin: FileSystemPlugin) =>
-    new Promise<any>(resolve => plugin.destroy(destroyEvent(), resolve as any));
+    new Promise<PluginEventResultType<never>>(resolve => plugin.destroy(destroyEvent(), resolve));
 
 const tempRoot = () => fs.mkdtempSync(path.join(os.tmpdir(), 'routier-destroy-'));
+
+const refusal = (target: string, parent: string) => new Error(
+    `Refusing to destroy database: "${target}" is not a direct child of "${parent}". ` +
+    `A recursive delete outside the configured directory would remove unrelated databases.`
+);
+
+const lockedDirectories: string[] = [];
+
+afterEach(() => {
+    jest.restoreAllMocks();
+    for (const directory of lockedDirectories.splice(0)) {
+        fs.chmodSync(directory, 0o700);
+    }
+});
 
 describe('FileSystemPlugin.destroy blast radius', () => {
     it('removes only its own database directory', async () => {
@@ -37,7 +44,6 @@ describe('FileSystemPlugin.destroy blast radius', () => {
 
         expect(result.ok).toBe('success');
         expect(fs.existsSync(path.join(root, mine))).toBe(false);
-        // The sibling database must be untouched: destroy is scoped to one database.
         expect(fs.existsSync(path.join(root, sibling, 'products.json'))).toBe(true);
         expect(fs.existsSync(root)).toBe(true);
     });
@@ -55,12 +61,30 @@ describe('FileSystemPlugin.destroy blast radius', () => {
         const root = tempRoot();
         fs.writeFileSync(path.join(root, 'bystander.json'), '[]');
 
-        // An empty name collapses under path.join, so the target becomes the configured
-        // directory itself — a recursive delete there would take every database with it.
         const result = await destroy(new FileSystemPlugin(root, ''));
 
         expect(result.ok).toBe('error');
         expect(fs.existsSync(path.join(root, 'bystander.json'))).toBe(true);
+    });
+
+    it('explains why it refused to destroy', async () => {
+        const root = tempRoot();
+
+        const result = await destroy(new FileSystemPlugin(root, ''));
+
+        expect(result).toEqual(expect.objectContaining({ ok: 'error', error: refusal(root, root) }));
+    });
+
+    it('refuses to destroy the filesystem root', async () => {
+        jest.spyOn(fs, 'rm').mockImplementation(() => {
+            throw new Error('fs.rm reached');
+        });
+
+        const root = path.parse(os.tmpdir()).root;
+
+        const result = await destroy(new FileSystemPlugin(root, ''));
+
+        expect(result).toEqual(expect.objectContaining({ ok: 'error', error: refusal(root, root) }));
     });
 
     it('refuses to destroy when the database name is a dot', async () => {
@@ -80,7 +104,6 @@ describe('FileSystemPlugin.destroy blast radius', () => {
         const nested = path.join(root, 'nested');
         fs.mkdirSync(nested, { recursive: true });
 
-        // `..` walks out of the configured directory entirely.
         const result = await destroy(new FileSystemPlugin(nested, '..'));
 
         expect(result.ok).toBe('error');
@@ -92,11 +115,32 @@ describe('FileSystemPlugin.destroy blast radius', () => {
         fs.mkdirSync(path.join(root, 'a', 'b'), { recursive: true });
         fs.writeFileSync(path.join(root, 'a', 'keep.json'), '[]');
 
-        // Only direct children are destroyable; anything deeper is refused so the rule stays
-        // simple enough to reason about at a call site.
         const result = await destroy(new FileSystemPlugin(root, path.join('a', 'b')));
 
         expect(result.ok).toBe('error');
         expect(fs.existsSync(path.join(root, 'a', 'keep.json'))).toBe(true);
+    });
+});
+
+describe('FileSystemPlugin.destroy failures', () => {
+    it('reports an error when the files cannot be removed', async () => {
+        const root = tempRoot();
+        const database = path.join(root, 'db');
+        fs.mkdirSync(database);
+        fs.writeFileSync(path.join(database, 'products.json'), '[]');
+        fs.chmodSync(database, 0o500);
+        lockedDirectories.push(database);
+
+        const result = await destroy(new FileSystemPlugin(root, 'db'));
+
+        expect(result.ok).toBe('error');
+    });
+
+    it('reports an error when the database path is not a valid path', async () => {
+        const root = tempRoot();
+
+        const result = await destroy(new FileSystemPlugin(root, 'bad\0name'));
+
+        expect(result.ok).toBe('error');
     });
 });

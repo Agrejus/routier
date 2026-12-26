@@ -34,6 +34,7 @@ import { runWithOnError, statusOf, type ActionKit, type Settlement } from './req
 import { emitEvent, type SwrRequestError, type SyncEvent, type SyncHooks } from './syncHooks';
 import { baseOf, createConflictSettler, isConflictResponse, sameKeys, type ConflictHandlingOptions, type ResolvedRow } from './conflictSettler';
 import { queryByKeys } from './keyQuery';
+import { supersededMeta } from './supersededOpIds';
 
 /** What a sync moved. Returned by `syncNow()` and reported as the `synced` event. */
 export type SyncOutcome = DeliveryOutcome;
@@ -260,6 +261,7 @@ export class HttpSwrDbPlugin implements IDbPlugin {
                         this.flushSoon();
                     }
                 },
+                exclusive: (collectionName, work) => this.storeMutex.run(collectionName, work),
             }),
         });
         this.resolvesConflicts = options.resolveConflict != null;
@@ -307,14 +309,40 @@ export class HttpSwrDbPlugin implements IDbPlugin {
      * rolled back. Never automatic: the server already said this cannot work.
      */
     async retryDeadLetters(): Promise<{ revived: number; outcome: SyncOutcome }> {
-        const revived = await this.unsyncedQueue.revive(await this.unsyncedQueue.getDeadLetters());
+        const dead = await this.unsyncedQueue.getDeadLetters();
+        const revived = await this.unsyncedQueue.revive(dead);
 
         if (revived === 0) {
             return { revived, outcome: NOTHING_DELIVERED };
         }
 
+        await this.showRevived(dead).catch((error) =>
+            logger.warn('[HttpSwrDbPlugin] could not show the revived changes locally', { error }));
         logger.info('[HttpSwrDbPlugin] retrying dead-lettered changes', { revived });
         return { revived, outcome: await this.syncNow() };
+    }
+
+    private async showRevived(revived: UnsyncedQueueRow[]): Promise<void> {
+        for (const collectionName of new Set(revived.map((row) => row.collectionName))) {
+            const schema = this.schemasByCollection.get(collectionName);
+
+            if (schema == null) {
+                continue;
+            }
+
+            const keys = new Set(revived.filter((row) => row.collectionName === collectionName).map((row) => row.recordIds));
+
+            await this.storeMutex.run(collectionName, async () => {
+                const { units } = await this.unsyncedQueue.getUnsyncedEntitiesForFlush(collectionName);
+                const shown = units.filter((unit) => unit.rows.some((row) => keys.has(row.recordIds)));
+
+                await this.applyRevalidatePersist(schemasOf(schema), schema, {
+                    adds: [],
+                    updates: shown.filter((unit) => unit.kind !== 'remove').map((unit) => ({ entity: unit.entity, changeType: 'markedDirty' as const, delta: {} })),
+                    removes: shown.filter((unit) => unit.kind === 'remove').map((unit) => unit.entity),
+                });
+            });
+        }
     }
 
     query<TRoot extends {}, TShape>(
@@ -517,7 +545,7 @@ export class HttpSwrDbPlugin implements IDbPlugin {
         }
 
         const changes = new SchemaPersistChanges<Record<string, unknown>>();
-        const queued: QueuedChange[] = units.map((unit) => ({ kind: unit.kind, entity: unit.entity, opId: unit.opId ?? undefined }));
+        const queued: QueuedChange[] = units.map((unit) => ({ kind: unit.kind, entity: unit.entity, opId: unit.opId ?? undefined, supersededOpIds: unit.supersededOpIds }));
 
         for (const unit of units) {
             if (unit.kind === 'add') {
@@ -1153,7 +1181,7 @@ export class HttpSwrDbPlugin implements IDbPlugin {
         return runAt(0);
     }
 
-    private persistToSwrStore(event: DbPluginBulkPersistEvent): Promise<BulkPersistResult> {
+    private persistAndQueue(event: DbPluginBulkPersistEvent, bases: Map<unknown, UnknownRecord>): Promise<BulkPersistResult> {
         const collectionNames: string[] = [];
         for (const [schemaId, changes] of event.operation) {
             if (!changes.hasItems) continue;
@@ -1161,24 +1189,29 @@ export class HttpSwrDbPlugin implements IDbPlugin {
             if (schema != null) collectionNames.push(schema.collectionName);
         }
 
-        return this.runLockedOnCollections(collectionNames, () => new Promise((resolve, reject) => {
-            const swrEvent: DbPluginBulkPersistEvent = {
-                ...event,
-                id: uuid(8),
-                source: HttpSwrDbPlugin.name,
-                action: 'persist' as const,
-                reason: 'optimistic',
-                etags: 'keep',
-            };
-            logger.debug('[HttpSwrDbPlugin] persistToSwrStore', { id: swrEvent.id, reason: swrEvent.reason });
-            this.swrStore.bulkPersist(swrEvent, (persistResult) => {
-                if (persistResult.ok === Result.ERROR) {
-                    reject(persistResult.error);
-                    return;
-                }
-                resolve(persistResult.data);
+        return this.runLockedOnCollections(collectionNames, async () => {
+            const persisted = await new Promise<BulkPersistResult>((resolve, reject) => {
+                const swrEvent: DbPluginBulkPersistEvent = {
+                    ...event,
+                    id: uuid(8),
+                    source: HttpSwrDbPlugin.name,
+                    action: 'persist' as const,
+                    reason: 'optimistic',
+                    etags: 'keep',
+                };
+                logger.debug('[HttpSwrDbPlugin] persistToSwrStore', { id: swrEvent.id, reason: swrEvent.reason });
+                this.swrStore.bulkPersist(swrEvent, (persistResult) => {
+                    if (persistResult.ok === Result.ERROR) {
+                        reject(persistResult.error);
+                        return;
+                    }
+                    resolve(persistResult.data);
+                });
             });
-        }));
+
+            await this.queueChanges(event, bases);
+            return persisted;
+        });
     }
 
 
@@ -1200,7 +1233,10 @@ export class HttpSwrDbPlugin implements IDbPlugin {
             adds,
             updates: updates.map((u) => buildUpdatePayload(schemaRecord, u.entity, u.delta) ?? u.entity),
             removes,
-            meta: { opIds: { adds: opIdsOf('add'), updates: opIdsOf('update'), removes: opIdsOf('remove') } },
+            meta: {
+                opIds: { adds: opIdsOf('add'), updates: opIdsOf('update'), removes: opIdsOf('remove') },
+                ...supersededMeta(queuedChanges.flatMap((c) => c.supersededOpIds ?? [])),
+            },
         });
     }
 
@@ -1239,14 +1275,10 @@ export class HttpSwrDbPlugin implements IDbPlugin {
         // Phase 1 — local: persist to the SWR store and ack the caller. Any failure
         // HERE is a real persist failure and surfaces through done().
         let localPersistResult: BulkPersistResult;
-        let queuedBases = new Map<unknown, UnknownRecord>();
         try {
-            const bases = await this.basesFor(event);
-
-            localPersistResult = await this.persistToSwrStore(event);
-            queuedBases = bases;
+            localPersistResult = await this.persistAndQueue(event, await this.basesFor(event));
         } catch (err) {
-            logger.error('[HttpSwrDbPlugin] bulkPersist failed against the SWR store', { eventId: event.id, error: err });
+            logger.error('[HttpSwrDbPlugin] bulkPersist could not save locally or record the sync obligation', { eventId: event.id, error: err });
             done(PluginEventResult.error(event.id, err instanceof Error ? err : new Error(String(err))));
             return;
         }
@@ -1263,17 +1295,6 @@ export class HttpSwrDbPlugin implements IDbPlugin {
             schemaResult.adds.push(...adds);
             schemaResult.removes.push(...removes);
             schemaResult.updates.push(...updates);
-        }
-
-        // Queue every change as unsynced BEFORE acking, so the sync obligation is
-        // durable by the time the caller sees success. A queue-write failure fails the
-        // persist: success without a recorded obligation would be a lie.
-        try {
-            await this.queueChanges(event, queuedBases);
-        } catch (err) {
-            logger.error('[HttpSwrDbPlugin] failed to record sync obligation; failing persist', { eventId: event.id, error: err });
-            done(PluginEventResult.error(event.id, err instanceof Error ? err : new Error(String(err))));
-            return;
         }
 
         // Single ack: local persist succeeded. HTTP failures after this point are
@@ -1362,11 +1383,18 @@ export class HttpSwrDbPlugin implements IDbPlugin {
             return;
         }
 
-        const echoed = entities;
+        const returned = entities;
 
         await this.storeMutex.run(schema.collectionName, async () => {
-            const current = await this.queryStoreAll(schema, schemas);
             const schemaRecord = schema as CompiledSchema<Record<string, unknown>>;
+            const unsynced = await this.unsyncedQueue.getUnsyncedIdKeys(schema.collectionName);
+            const echoed = returned.filter((entity) => !unsynced.has(entityIdKey(schemaRecord, entity)));
+
+            if (echoed.length === 0) {
+                return;
+            }
+
+            const current = await this.queryStoreAll(schema, schemas);
             const existingIds = new Set(current.map((e) => schemaRecord.hash(e as never, HashType.Ids)));
 
             const classification: RevalidateClassification = {
