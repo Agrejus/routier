@@ -1,7 +1,7 @@
 <template>
-  <a class="announcement" href="/integrations/devtools/">
-    <span class="tag">New</span>
-    <span class="text">Introducing Routier Devtools</span>
+  <a class="announcement" href="/getting-started/routier-1-0">
+    <span class="tag">1.0</span>
+    <span class="text">Routier 1.0 is out</span>
     <span class="arrow" aria-hidden="true">→</span>
   </a>
 </template>

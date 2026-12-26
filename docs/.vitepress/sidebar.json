@@ -3,6 +3,10 @@
     "text": "Getting Started",
     "items": [
       {
+        "text": "Routier 1.0",
+        "link": "/getting-started/routier-1-0"
+      },
+      {
         "text": "Installation",
         "link": "/getting-started/installation"
       },

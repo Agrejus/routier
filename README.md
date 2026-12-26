@@ -1,6 +1,6 @@
 # Routier Monorepo
 
-> **⚠️ Release Candidate** - This project is currently a release candidate. APIs may change between versions. Use with caution in production.
+> **Routier 1.0 is out.** The APIs are stable and follow semantic versioning. [See what's new in 1.0](https://routier.dev/getting-started/routier-1-0).
 
 Routier is a TypeScript data layer with one API over many databases. Define schemas, create collections and run live queries. Storage plugins connect them to IndexedDB, SQLite, PostgreSQL, MongoDB and more.
 
