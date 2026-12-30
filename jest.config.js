@@ -75,6 +75,7 @@ module.exports = {
     moduleFileExtensions: ['ts', 'tsx', 'js', 'json'],
     setupFiles: ['<rootDir>/test.setup.js'],
     testTimeout: 10000,
+    workerIdleMemoryLimit: '1GB',
     collectCoverageFrom: [
         '**/*.ts',
         '!**/*.d.ts',
