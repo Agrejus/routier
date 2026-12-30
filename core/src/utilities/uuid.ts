@@ -12,8 +12,10 @@ export const uuid = (length: number = 16): string => {
 const HEX_CHARS = '0123456789abcdef';
 const UUID_TEMPLATE = 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx';
 
-const hasCrypto =
+export const hasCryptoRandomValues = (): boolean =>
     typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function';
+
+const hasCrypto = hasCryptoRandomValues();
 
 const hasRandomUUID =
     typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function';

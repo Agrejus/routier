@@ -1,6 +1,10 @@
 {
     "compilerOptions": {
         "baseUrl": ".",
+        "paths": {
+            "@routier/core": ["./src/index.ts"],
+            "@routier/core/*": ["./src/*"]
+        },
         "allowJs": true,
         "allowSyntheticDefaultImports": true,
         "module": "ESNext",

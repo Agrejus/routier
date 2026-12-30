@@ -623,11 +623,10 @@ describe('Parser', () => {
                 expect(valueOn(comp.right)).toBe(25);
             });
 
-            it('should handle boolean string values', () => {
+            it('should refuse a boolean property compared loosely with a string', () => {
                 const expression = toExpression(mockSchema, (entity: any) => entity.isActive == 'true');
 
-                const comp = expression as ComparatorExpression;
-                expect(valueOn(comp.right)).toBe(true);
+                expect(Expression.isNotParsable(expression)).toBe(true);
             });
         });
 

@@ -75,6 +75,7 @@ module.exports = {
     moduleFileExtensions: ['ts', 'tsx', 'js', 'json'],
     setupFiles: ['<rootDir>/test.setup.js'],
     testTimeout: 10000,
+    workerIdleMemoryLimit: '1GB',
     collectCoverageFrom: [
         '**/*.ts',
         '!**/*.d.ts',
@@ -255,6 +256,11 @@ module.exports = {
             ...base,
             displayName: 'sync-server',
             testMatch: ['<rootDir>/tooling/sync-server/**/*.test.ts'],
+        },
+        {
+            ...base,
+            displayName: 'formal',
+            testMatch: ['<rootDir>/tooling/formal/**/*.test.ts'],
         },
     ],
 };

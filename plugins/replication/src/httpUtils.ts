@@ -1,4 +1,5 @@
 import type { ResponseHeaders } from './syncHooks';
+import { supersededMeta } from './supersededOpIds';
 
 /**
  * Shared HTTP machinery for the replication plugins: timeout-aware fetch with
@@ -363,19 +364,21 @@ export class JsonWriteBatcher {
             adds: unknown[];
             updates: unknown[];
             removes: unknown[];
-            meta?: { opIds: { adds: string[]; updates: string[]; removes: string[] } };
+            meta?: { opIds: { adds: string[]; updates: string[]; removes: string[] }; supersededOpIds?: string[] };
         } = { adds: [], updates: [], removes: [] };
         let hasOpIds = false;
         const seenOpIds = new Set<string>();
+        const superseded: string[] = [];
 
         for (const body of bodies) {
             const parsed = JSON.parse(body) as {
                 adds?: unknown[];
                 updates?: unknown[];
                 removes?: unknown[];
-                meta?: { opIds?: { adds?: string[]; updates?: string[]; removes?: string[] } };
+                meta?: { opIds?: { adds?: string[]; updates?: string[]; removes?: string[] }; supersededOpIds?: string[] };
             };
             const opIds = parsed.meta?.opIds;
+            superseded.push(...(parsed.meta?.supersededOpIds ?? []));
             if (opIds != null) {
                 hasOpIds = true;
                 merged.meta ??= { opIds: { adds: [], updates: [], removes: [] } };
@@ -401,6 +404,7 @@ export class JsonWriteBatcher {
         }
 
         if (!hasOpIds) delete merged.meta;
+        if (merged.meta != null) Object.assign(merged.meta, supersededMeta(superseded));
         return JSON.stringify(merged);
     }
 }

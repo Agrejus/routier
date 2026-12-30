@@ -28,7 +28,7 @@ Every property type supports `.from()`, `.optional()`, `.nullable()`, `.default(
 Common type-specific modifiers:
 
 - **`.key()`** — string and number
-- **`.identity()`** — string, number, and object
+- **`.identity()`** — string and number
 - **`.readonly()`** — string, number, boolean, date, file, and vector
 - **`.serialize()` / `.deserialize()`** — string, number, boolean, date, and array
 - **`.array()`** — string, number, boolean, date, and object

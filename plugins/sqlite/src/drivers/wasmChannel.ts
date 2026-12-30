@@ -28,6 +28,7 @@ type Pending = {
     reject: (error: Error) => void;
     plan?: TransferPlan;
     rows?: unknown[];
+    seq?: number;
 };
 
 /**
@@ -74,9 +75,6 @@ export class WorkerChannel {
     /**
      * One message. A coded read sends several, so this only settles the request on the last of
      * them — or on the first failure, whichever comes first.
-     *
-     * Message order from one worker to one page is guaranteed by the platform, so chunk *k*
-     * cannot overtake *k-1* and the accumulated rows are in result order.
      */
     private receive(response: WorkerResponse): void {
         const waiting = this.pending.get(response.id);
@@ -95,7 +93,7 @@ export class WorkerChannel {
         }
 
         if ('chunk' in response) {
-            this.accumulate(response.id, waiting, response.chunk, response.last);
+            this.accumulate(response.id, waiting, response.chunk, response.seq, response.last);
             return;
         }
 
@@ -103,12 +101,22 @@ export class WorkerChannel {
         waiting.resolve(response.rows ?? []);
     }
 
-    private accumulate(id: number, waiting: Pending, chunk: unknown, last: boolean): void {
+    private accumulate(id: number, waiting: Pending, chunk: unknown, seq: number, last: boolean): void {
         if (waiting.plan == null) {
             this.pending.delete(id);
             waiting.reject(new Error('The worker streamed a coded result for a request that carried no plan.'));
             return;
         }
+
+        const due = waiting.seq ?? 0;
+
+        if (seq !== due) {
+            this.pending.delete(id);
+            waiting.reject(new Error(`The worker's chunk ${seq} arrived where chunk ${due} was due, so the result would have rows missing, repeated or out of order.`));
+            return;
+        }
+
+        waiting.seq = due + 1;
 
         try {
             const rows = waiting.rows ?? [];

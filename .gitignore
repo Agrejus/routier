@@ -32,3 +32,4 @@ tooling/e2e/browser/devtools/build/
 *.sqlite-journal
 *.sqlite-wal
 *.sqlite-shm
+.fuzz/

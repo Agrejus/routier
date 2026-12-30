@@ -47,8 +47,17 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
+      - name: Cache TLA+ tools
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/routier-formal
+          key: routier-formal-${{ hashFiles('tooling/formal/src/tools.ts') }}
+
       - name: Test
         run: npx jest
+
+      - name: TLA+ models
+        run: npm run formal:tlc
 
       # After the build, because a `files` entry naming a file that does not exist yet is
       # dropped silently and every package would report a missing bundle.

@@ -78,7 +78,7 @@ export function describeEtagContract(name: string, factory: () => IDbPlugin, opt
         };
 
         afterAll(async () => {
-            await Promise.all(stores.map(store => store.destroyAsync()));
+            await Promise.all(stores.map(store => store.destroyAsync().catch((): void => undefined)));
         });
 
         it("sets a number etag to 1 on insert and stores it", async () => {

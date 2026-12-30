@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from "@jest/globals";
+import { SchemaPersistChanges } from "@routier/core/collections";
 import { s } from "@routier/core/schema";
 import { uuidv4 } from "@routier/core";
 import { MemoryPlugin } from "@routier/memory-plugin";
@@ -278,7 +279,7 @@ describe("ChangeTracker dirty detection", () => {
         tracked.text = "changed";
         expect(changeTracker.hasChanges()).toBe(true);
 
-        changeTracker.mergeChanges({ updates: [tracked], adds: [], removes: [] } as any);
+        changeTracker.mergeChanges({ updates: [tracked], adds: [], removes: [] } as any, new SchemaPersistChanges());
 
         expect(changeTracker.hasChanges()).toBe(false);
     });

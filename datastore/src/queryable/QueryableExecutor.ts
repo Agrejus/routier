@@ -272,7 +272,7 @@ export abstract class QueryableExecutor<TRoot extends {}, TShape> extends QueryB
         return inner(this.dependencies.store);
     }
 
-    protected _remove<U>(done: CallbackResult<TShape[]>) {
+    protected _remove(done: CallbackResult<TShape[]>) {
 
         this.getData<TShape[]>(r => {
 
@@ -289,8 +289,6 @@ export abstract class QueryableExecutor<TRoot extends {}, TShape> extends QueryB
                 return done(Result.success(removeResult.data as TShape[]));
             });
         });
-
-        return this.subscribeQuery<TShape[]>(done) as U;
     }
 
     protected subscribeQuery<U>(done: CallbackResult<U>) {

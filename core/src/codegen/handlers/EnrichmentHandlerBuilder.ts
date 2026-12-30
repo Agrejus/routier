@@ -1,6 +1,5 @@
 import { EnrichmentNullableObjectHandler } from "./enrichment/EnrichmentNullableObjectHandler";
 import { EnrichmentObjectHandler } from "./enrichment/EnrichmentObjectHandler";
-import { EnrichmentObjectIdentityHandler } from "./enrichment/EnrichmentObjectIdentityHandler";
 import { EnrichmentPrimitiveIdentityHandler } from "./enrichment/EnrichmentPrimitiveIdentityHandler";
 import { EnrichmentPrimitiveHandler } from './enrichment/EnrichmentPrimitiveHandler';
 import { EnrichmentFunctionHandler } from './enrichment/EnrichmentFunctionHandler';
@@ -9,14 +8,12 @@ import { EnrichmentDefaultFunctionHandler } from './enrichment/EnrichmentDefault
 import { EnrichmentComputedValueHandler } from './enrichment/EnrichmentComputedValueHandler';
 import { EnrichmentArrayHandler } from './enrichment/EnrichmentArrayHandler';
 
-/// Purpose: 
 export class EnrichmentHandlerBuilder {
 
     build() {
         const handler = new EnrichmentPrimitiveIdentityHandler();
 
-        handler.setNext(new EnrichmentObjectIdentityHandler())
-            .setNext(new EnrichmentObjectHandler())
+        handler.setNext(new EnrichmentObjectHandler())
             .setNext(new EnrichmentNullableObjectHandler())
             .setNext(new EnrichmentFunctionHandler())
             .setNext(new EnrichmentDefaultValueHandler())

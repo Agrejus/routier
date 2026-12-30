@@ -55,9 +55,7 @@ export const encryption = (keyring: Keyring, options: EncryptionOptions = {}): P
         sensitive: true,
 
         async to(value: unknown) {
-            if (value == null || isEnvelope(value)) {
-                // Already encrypted: an entity read back and saved again must not be wrapped
-                // twice, which would leave a value nothing can read without unwrapping layers.
+            if (value == null || (isEnvelope(value) && await decrypt(keyring, value).then(() => true, () => false))) {
                 return value;
             }
 

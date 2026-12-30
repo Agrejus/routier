@@ -47,7 +47,7 @@ Writes are never retried: a generic wrapper cannot know whether a failed non-ato
 new ConcurrencyDbPlugin(inner)
 ```
 
-Adds optimistic concurrency without changing schemas or entity types. The wrapper maintains a hidden `__version` field. An update to a row previously read through this wrapper includes the observed version; a stale write rejects the save with `OptimisticConcurrencyError` and writes nothing when the backend is transactional.
+Adds optimistic concurrency without changing schemas or entity types. The wrapper maintains a hidden `__version` field. Every add and update writes a fresh token, a 21-character random string, so a row never holds the same token twice. An update to a row previously read through this wrapper includes the observed token; a stale write rejects the save with `OptimisticConcurrencyError` and writes nothing when the backend is transactional.
 
 Recovery is explicit: catch the error, re-read current data, reapply the intended change, and save again.
 
@@ -63,9 +63,20 @@ try {
 }
 ```
 
-The inner plugin must enforce conditional updates. SQLite (except D1), PostgreSQL, MySQL, MongoDB, memory, browser-storage, and file-system support the contract. Dexie and PouchDB do not. Existing SQL tables need an added nullable numeric `__version` column; newly created tables receive it automatically.
+The inner plugin must enforce conditional updates. SQLite (except D1), PostgreSQL, MySQL, MongoDB, memory, browser-storage, and file-system support the contract. Dexie and PouchDB do not. Existing SQL tables need an added nullable text `__version` column; newly created tables receive it automatically.
 
-A row attached and updated without first being read by this wrapper has no observed version and is initialized unchecked. It is protected after the next read.
+Tables created by an earlier release have a numeric `__version` column. SQLite keeps working with it. On PostgreSQL and MySQL, convert the column yourself before upgrading. Run this once per table:
+
+```sql
+-- PostgreSQL
+ALTER TABLE "accounts" ALTER COLUMN "__version" TYPE TEXT USING "__version"::text;
+-- MySQL
+ALTER TABLE `accounts` MODIFY `__version` VARCHAR(255) NULL;
+```
+
+Rows keep their old numeric version until their next write, and it still matches by equality.
+
+A row attached and updated without first being read by this wrapper has no observed token and is written unchecked with a fresh token. It is protected after the next read.
 
 ## BatchingDbPlugin
 

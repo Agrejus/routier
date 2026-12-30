@@ -38,7 +38,7 @@ class Store extends DataStore {
  * is being asserted.
  */
 const recordUpdates = (plugin: { bulkPersist: (event: any, done: any) => void }) => {
-    const seen: (undefined | { column: string; expected: number })[] = [];
+    const seen: (undefined | { column: string; expected: string | number })[] = [];
     const inner = plugin.bulkPersist.bind(plugin);
 
     plugin.bulkPersist = (event: any, done: any) => {
@@ -50,6 +50,8 @@ const recordUpdates = (plugin: { bulkPersist: (event: any, done: any) => void })
 
     return seen;
 };
+
+const freshToken = expect.stringMatching(/^[A-Za-z0-9_-]{21}$/);
 
 const seeded = async (store: Store) => {
     await store.rows.addAsync({ id: '1', balance: 100 });
@@ -71,7 +73,7 @@ describe('wrapper stacking: cache and optimistic concurrency', () => {
         row.balance = 50;
         await store.saveChangesAsync();
 
-        expect(updates).toEqual([{ column: '__version', expected: 1 }]);
+        expect(updates).toEqual([{ column: '__version', expected: freshToken }]);
     });
 
     it('checks the write when the read came from the cache, concurrency outermost', async () => {
@@ -90,7 +92,7 @@ describe('wrapper stacking: cache and optimistic concurrency', () => {
         // The other order the roadmap warned about: the observer strips `__version` in place,
         // but `CacheDbPlugin.rebuild` hands out a structuredClone, so the strip lands on the
         // copy and the cached row keeps its token.
-        expect(updates).toEqual([{ column: '__version', expected: 1 }]);
+        expect(updates).toEqual([{ column: '__version', expected: freshToken }]);
     });
 
     it('checks the write for a second store sharing one warm chain', async () => {
@@ -108,12 +110,12 @@ describe('wrapper stacking: cache and optimistic concurrency', () => {
         row.balance = 25;
         await second.saveChangesAsync();
 
-        expect(updates).toEqual([{ column: '__version', expected: 1 }]);
+        expect(updates).toEqual([{ column: '__version', expected: freshToken }]);
     });
 
     it('still rejects a conflicting write through the stack', async () => {
         // The check has to do more than be present. Two stores over one database, both reading
-        // at version 1: the second write must be refused rather than silently overwrite.
+        // the same token: the second write must be refused rather than silently overwrite.
         const name = `stacking-${Math.random()}`;
         const a = new Store(new CacheDbPlugin(new ConcurrencyDbPlugin(new MemoryPlugin(name))));
         const b = new Store(new CacheDbPlugin(new ConcurrencyDbPlugin(new MemoryPlugin(name))));

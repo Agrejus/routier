@@ -45,6 +45,7 @@ import { TrampolinePipeline } from "@routier/core/pipeline";
 import { PartialResultType } from "@routier/core/results";
 import { IdType, InferType } from "@routier/core/schema";
 import { GenericFunction } from "@routier/core/types";
+import { SaveLifecycle } from "./saveLifecycle";
 
 export type QueryResult<T> = (value: T, error?: any) => void;
 export type EntityMap<T extends {}, R> = GenericFunction<T, R>;
@@ -127,4 +128,5 @@ export type DeepReadonly<T> = {
 export type CollectionPipelines = {
     prepareChanges: TrampolinePipeline<PartialResultType<BulkPersistChanges>>;
     afterPersist: TrampolinePipeline<PartialResultType<{ changes: BulkPersistChanges, result: BulkPersistResult }>>;
+    saves: SaveLifecycle;
 }

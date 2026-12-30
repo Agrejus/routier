@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { DbPluginEvent, EphemeralDataPlugin } from '@routier/core/plugins';
-import { PluginEventCallbackResult, PluginEventResult } from '@routier/core/results';
+import { DbPluginBulkPersistEvent, DbPluginEvent, EphemeralDataPlugin } from '@routier/core/plugins';
+import { PluginEventCallbackPartialResult, PluginEventCallbackResult, PluginEventResult } from '@routier/core/results';
+import { BulkPersistResult } from '@routier/core/collections';
 import { CompiledSchema } from '@routier/core/schema';
 import { FileSystemDbCollection } from './FileSystemDbCollection';
 
@@ -21,6 +22,8 @@ import { FileSystemDbCollection } from './FileSystemDbCollection';
  * another process are never observed. Cross-process sharing needs a real database.
  */
 const databases: Record<string, Record<string, FileSystemDbCollection>> = {};
+
+const writesInFlight: Record<string, Set<Promise<void>>> = {};
 
 export class FileSystemPlugin extends EphemeralDataPlugin {
 
@@ -84,7 +87,27 @@ export class FileSystemPlugin extends EphemeralDataPlugin {
         return path.dirname(target) === parent && target !== parent;
     }
 
+    override bulkPersist(event: DbPluginBulkPersistEvent, done: PluginEventCallbackPartialResult<BulkPersistResult>): void {
+        const writes = writesInFlight[this.databaseKey] ??= new Set();
+        let finish = (): void => undefined;
+        const write = new Promise<void>(resolve => {
+            finish = resolve;
+        });
+
+        writes.add(write);
+
+        super.bulkPersist(event, result => {
+            writes.delete(write);
+            finish();
+            done(result);
+        });
+    }
+
     override destroy(event: DbPluginEvent, done: PluginEventCallbackResult<never>): void {
+        void Promise.all(writesInFlight[this.databaseKey] ?? []).then(() => this.removeDatabase(event, done));
+    }
+
+    private removeDatabase(event: DbPluginEvent, done: PluginEventCallbackResult<never>): void {
         try {
             if (this.isDatabasePathSafeToRemove === false) {
                 done(PluginEventResult.error(

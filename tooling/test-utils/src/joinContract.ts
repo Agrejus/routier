@@ -137,7 +137,7 @@ export const describeJoinContract = (name: string, pluginFactory: () => IDbPlugi
     describe(`${name} join contract`, () => {
 
         afterAll(async () => {
-            await Promise.all(stores.map(store => store.destroyAsync()));
+            await Promise.all(stores.map(store => store.destroyAsync().catch((): void => undefined)));
         });
 
         it("pairs matching rows and drops unmatched ones from both sides", async () => {

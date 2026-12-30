@@ -35,7 +35,7 @@ export type CodedReadRequest = {
 };
 
 export type CodedReadResponse =
-    | { type: typeof CODED_READ; id: number; ok: true; chunk: unknown; last: boolean }
+    | { type: typeof CODED_READ; id: number; ok: true; chunk: unknown; seq: number; last: boolean }
     | { type: typeof CODED_READ; id: number; ok: false; error: string }
     /** This worker is not the leader, so it has no database. The caller uses the proxy. */
     | { type: typeof CODED_READ; id: number; ok: false; unavailable: true; error: string };
@@ -114,9 +114,11 @@ const streamCoded = async (
     if (rows.length === 0) {
         const { payload, transferables } = encoder.take();
 
-        post({ type: CODED_READ, id: request.id, ok: true, chunk: payload, last: true }, transferables);
+        post({ type: CODED_READ, id: request.id, ok: true, chunk: payload, seq: 0, last: true }, transferables);
         return;
     }
+
+    let seq = 0;
 
     for (let i = 0; i < rows.length; i++) {
         encoder.appendRow(rows[i]);
@@ -126,7 +128,7 @@ const streamCoded = async (
         if (encoder.isFull || last) {
             const { payload, transferables } = encoder.take();
 
-            post({ type: CODED_READ, id: request.id, ok: true, chunk: payload, last }, transferables);
+            post({ type: CODED_READ, id: request.id, ok: true, chunk: payload, seq: seq++, last }, transferables);
         }
     }
 };

@@ -119,6 +119,20 @@ describe('re-reading over an unsaved local edit', () => {
         expect((await reader.things.firstAsync(x => x.id === 'a')).note).toBeNull();
     });
 
+    it('keeps an unsaved edit in proxy mode when nobody changed the stored row', async () => {
+        const { reader, writer } = stores('proxy', `reread-${uuid(8)}`);
+        await writer.things.addAsync({ id: 'a', note: 'x', label: 'y', box: null, list: [] });
+        await writer.saveChangesAsync();
+
+        const row = await writer.things.firstAsync(x => x.id === 'a');
+        row.label = 'mine';
+        await writer.things.toArrayAsync();
+        await writer.saveChangesAsync();
+
+        expect(row.label).toBe('mine');
+        expect((await reader.things.firstAsync(x => x.id === 'a')).label).toBe('mine');
+    });
+
     it('still reports an unsaved edit to another value after a re-read in proxy mode', async () => {
         const { reader, writer } = stores('proxy', `reread-${uuid(8)}`);
         await writer.things.addAsync({ id: 'a', note: 'x', label: 'y', box: null, list: [] } as never);

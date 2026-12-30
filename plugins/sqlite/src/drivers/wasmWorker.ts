@@ -51,7 +51,7 @@ export type WorkerResponse =
     /** Uncoded result, or an operation with no rows. One message per request. */
     | { id: number; ok: true; rows?: unknown[] }
     /** Coded result, 1..N messages in order, the last carrying `last: true`. */
-    | { id: number; ok: true; chunk: EncodedChunk; last: boolean }
+    | { id: number; ok: true; chunk: EncodedChunk; seq: number; last: boolean }
     | { id: number; ok: false; error: string };
 
 const post = (response: WorkerResponse, transferables: readonly ArrayBufferLike[] = []): void => {
@@ -210,8 +210,10 @@ const streamStatement = (
             statement.bind(request.params);
         }
 
+        let seq = 0;
+
         streamChunks(rawApi(), statement, request.plan, ({ payload, transferables }, last) => {
-            post({ id: request.id, ok: true, chunk: payload, last }, transferables);
+            post({ id: request.id, ok: true, chunk: payload, seq: seq++, last }, transferables);
         });
     } finally {
         releaseStatement(database, request.sql, statement);

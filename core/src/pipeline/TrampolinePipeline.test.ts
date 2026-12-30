@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@jest/globals";
-import { TrampolinePipeline } from "./TrampolinePipeline";
+import { Result, ResultType } from "../results";
+import { TrampolinePipeline, WorkPipeline } from "./TrampolinePipeline";
 
 /**
  * A trampoline exists so a long chain of synchronous steps does not grow the call stack.
@@ -228,6 +229,93 @@ describe("TrampolinePipeline", () => {
 
             // A falsy payload must not be mistaken for "no result" and halt the pipeline.
             expect(received).toBeNull();
+        });
+    });
+    describe("asynchronous failures and overlapping runs", () => {
+        const settle = () => new Promise<void>(resolve => setImmediate(resolve));
+
+        it("reports an error a processor passes back asynchronously", async () => {
+            const failure = new Error("late failure");
+            const pipeline = new TrampolinePipeline<number>()
+                .pipe<number>((data, done) => { queueMicrotask(() => done(data, failure)); });
+            const errors: Error[] = [];
+
+            pipeline.filter<number>(0, (_data, error) => { errors.push(error); });
+            await settle();
+
+            expect(errors).toEqual([failure]);
+        });
+
+        it("does not throw an asynchronous failure back into the processor", async () => {
+            const thrown: string[] = [];
+            const pipeline = new TrampolinePipeline<number>()
+                .pipe<number>((data, done) => {
+                    queueMicrotask(() => {
+                        try {
+                            done(data, new Error("late failure"));
+                        } catch (error) {
+                            thrown.push(String(error));
+                        }
+                    });
+                });
+
+            pipeline.filter<number>(0, () => undefined);
+            await settle();
+
+            expect(thrown).toEqual([]);
+        });
+
+        it("finishes a pending run when another run on the same instance fails", async () => {
+            const pipeline = new TrampolinePipeline<number>()
+                .pipe<number>((data, done) => {
+                    if (data < 0) {
+                        done(data, new Error("negative"));
+                        return;
+                    }
+                    queueMicrotask(() => done(data + 1));
+                })
+                .pipe<number>((data, done) => done(data + 1));
+            const received: number[] = [];
+
+            pipeline.filter<number>(1, data => { received.push(data); });
+            pipeline.filter<number>(-1, () => undefined);
+            await settle();
+
+            expect(received).toEqual([3]);
+        });
+
+        it("reports a work pipeline error a unit passes back asynchronously", async () => {
+            const failure = new Error("late failure");
+            const pipeline = new WorkPipeline();
+            const results: ResultType<never>[] = [];
+
+            pipeline.pipe(done => { queueMicrotask(() => done(Result.error(failure))); });
+            pipeline.filter(result => { results.push(result); });
+            await settle();
+
+            expect(results).toEqual([Result.error(failure)]);
+        });
+
+        it("finishes a pending work pipeline run when another run on the same instance fails", async () => {
+            const pipeline = new WorkPipeline();
+            let calls = 0;
+            const results: ResultType<never>[] = [];
+
+            pipeline.pipe(done => {
+                calls += 1;
+                if (calls === 2) {
+                    done(Result.error(new Error("second run fails")));
+                    return;
+                }
+                queueMicrotask(() => done(Result.success()));
+            });
+            pipeline.pipe(done => done(Result.success()));
+
+            pipeline.filter(result => { results.push(result); });
+            pipeline.filter(() => undefined);
+            await settle();
+
+            expect(results).toEqual([Result.success()]);
         });
     });
 });

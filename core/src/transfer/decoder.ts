@@ -1,6 +1,9 @@
 import {
     assertTransferVersion,
+    CHUNK_ROWS,
     EncodedChunk,
+    EncodedColumn,
+    nullByteLength,
     TransferColumn,
     TransferEncoding,
     TransferPlan,
@@ -46,6 +49,28 @@ const jsonError = (column: string, cause: unknown): TransferJsonError =>
         { transferJsonColumn: column }
     );
 
+const damaged = (detail: string): Error => new Error(`The transferred chunk is damaged: ${detail}.`);
+
+const assertRowCount = (rowCount: number): void => {
+    if (Number.isInteger(rowCount) === false || rowCount < 0 || rowCount > CHUNK_ROWS) {
+        throw damaged(`it reports ${rowCount} rows`);
+    }
+};
+
+const assertColumnLength = (name: string, column: EncodedColumn, rowCount: number): void => {
+    if (column.encoding === 'json') {
+        return;
+    }
+
+    if (column.data.length !== rowCount) {
+        throw damaged(`column '${name}' carries ${column.data.length} values for ${rowCount} rows`);
+    }
+
+    if (column.encoding !== 'clone' && column.nulls.length !== nullByteLength(rowCount)) {
+        throw damaged(`column '${name}' carries ${column.nulls.length} null bitmap bytes for ${rowCount} rows`);
+    }
+};
+
 /**
  * What each column's encoding turned out to be, which is NOT always what the plan asked for.
  *
@@ -64,6 +89,8 @@ const effectiveColumns = (plan: TransferPlan, chunk: EncodedChunk): EffectiveCol
         }
 
         const encoded = chunk.columns[column.name];
+
+        assertColumnLength(column.name, encoded, chunk.rowCount);
 
         return { name: column.name, encoding: encoded.encoding };
     });
@@ -240,6 +267,10 @@ const parseJsonColumns = (columns: readonly EffectiveColumn[], chunk: EncodedChu
         } catch (error) {
             throw jsonError(column.name, error);
         }
+
+        if (Array.isArray(parsed[index]) === false || parsed[index].length !== chunk.rowCount) {
+            throw jsonError(column.name, new Error(`the document does not hold one value per row for ${chunk.rowCount} rows`));
+        }
     });
 
     return parsed;
@@ -258,6 +289,7 @@ const parseJsonColumns = (columns: readonly EffectiveColumn[], chunk: EncodedChu
 export const decodeChunk = (plan: TransferPlan, chunk: EncodedChunk): unknown[] => {
     assertTransferVersion(plan.version);
     assertTransferVersion(chunk.version);
+    assertRowCount(chunk.rowCount);
 
     const columns = effectiveColumns(plan, chunk);
 

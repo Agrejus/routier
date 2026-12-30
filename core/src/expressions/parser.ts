@@ -907,7 +907,13 @@ const resolvePairedValue = (value: unknown, pairedProperty: PropertyInfo<any> | 
     }
 
     if (applyConverter) {
-        result = converters[pairedProperty.type](result);
+        const converted = converters[pairedProperty.type](result);
+
+        if (pairedProperty.valueSerializer == null && pairedProperty.type !== SchemaTypes.Number && typeof converted !== typeof result) {
+            throw new Error(ERROR_MESSAGES.UNSUPPORTED(`a loose comparison of a ${pairedProperty.type} property with a ${typeof result}, which JavaScript coerces the other way`));
+        }
+
+        result = converted;
     }
 
     return result;
@@ -2133,6 +2139,10 @@ class ExpressionParser {
             // Truthy shorthand on `.length`: a length is truthy exactly when > 0
             if (operand.transformer === "length") {
                 return this.buildPropertyComparator(operand, COMPARISON_OPERATORS[">"], { kind: "value", value: 0, transformer: null, locale: null }, /* applyConverter */ true);
+            }
+
+            if (operand.property.type !== SchemaTypes.Boolean) {
+                throw new Error(ERROR_MESSAGES.UNSUPPORTED("a property that is not a boolean used as a condition on its own"));
             }
 
             // Truthy shorthand: `w.isActive` → isActive === true

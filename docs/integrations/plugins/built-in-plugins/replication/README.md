@@ -121,6 +121,10 @@ request. Operation IDs come from `meta.opIds`, parallel to the `adds`, `updates`
 arrays. An unstructured response retains the per-item isolation fallback for compatibility and to
 avoid discarding valid writes.
 
+A change that replaces an older, unconfirmed change lists the older IDs in `meta.supersededOpIds`.
+Record them as seen before applying the request, so a timed-out request that arrives late is
+dropped as a replay instead of undoing the newer change.
+
 ## Operational Notes
 
 - `translateRemoteResponse` is usually required when your API returns `{ data: [...] }` or another wrapped payload.

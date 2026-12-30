@@ -251,7 +251,7 @@ describe('QueuedWriteSender', () => {
 
 describe('bodyForUnits', () => {
     it('groups changes by kind with their idempotency keys', () => {
-        const unit = (kind: UnsyncedFlushUnit['kind'], id: string, opId: string | null): UnsyncedFlushUnit => ({ rows: [], kind, entity: { id }, payload: { id }, opId, base: {} });
+        const unit = (kind: UnsyncedFlushUnit['kind'], id: string, opId: string | null): UnsyncedFlushUnit => ({ rows: [], kind, entity: { id }, payload: { id }, opId, supersededOpIds: [], base: {} });
 
         const units = [unit('add', 'a', 'op-a'), unit('add', 'b', null), unit('update', 'u', 'op-u'), unit('update', 'v', null), unit('remove', 'r', 'op-r'), unit('remove', 's', null)];
 
@@ -261,6 +261,25 @@ describe('bodyForUnits', () => {
             removes: [{ id: 'r' }, { id: 's' }],
             meta: { opIds: { adds: ['op-a', ''], updates: ['op-u', ''], removes: ['op-r', ''] } },
         });
+    });
+
+    it('lists the opIds the units supersede once each', () => {
+        const unit = (id: string, supersededOpIds: string[]): UnsyncedFlushUnit => ({ rows: [], kind: 'update', entity: { id }, payload: { id }, opId: `op-${id}`, supersededOpIds, base: {} });
+
+        expect(JSON.parse(bodyForUnits([unit('a', ['old-a', 'older-a']), unit('b', ['old-b', 'old-a'])])).meta).toEqual({
+            opIds: { adds: [], updates: ['op-a', 'op-b'], removes: [] },
+            supersededOpIds: ['old-a', 'older-a', 'old-b'],
+        });
+    });
+
+    it('leaves the superseded list out when no unit supersedes anything', () => {
+        const meta = JSON.parse(bodyForUnits([{ rows: [], kind: 'add', entity: { id: 'a' }, payload: { id: 'a' }, opId: 'op-a', supersededOpIds: [], base: {} }])).meta;
+
+        expect(Object.keys(meta)).toEqual(['opIds']);
+    });
+
+    it('sends an empty body with no superseded list for no units', () => {
+        expect(JSON.parse(bodyForUnits([]))).toEqual({ adds: [], updates: [], removes: [], meta: { opIds: { adds: [], updates: [], removes: [] } } });
     });
 });
 
@@ -279,6 +298,6 @@ describe('noConflicts', () => {
         const settler = noConflicts();
 
         expect(settler.isConflict(new Error('x'))).toBe(false);
-        expect(await settler.settle('items', { rows: [], kind: 'add', entity: {}, payload: {}, opId: null, base: {} }, new Error('x'))).toBe('reject');
+        expect(await settler.settle('items', { rows: [], kind: 'add', entity: {}, payload: {}, opId: null, supersededOpIds: [], base: {} }, new Error('x'))).toBe('reject');
     });
 });

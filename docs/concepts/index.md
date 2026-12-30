@@ -6,3 +6,5 @@ description: "The ideas behind Routier: schemas, collections, queries, change tr
 ## Concepts
 
 Core ideas and rationale.
+
+- [Lifecycle Charts](./lifecycle-charts.md): the state charts the tests run, drawn as diagrams.

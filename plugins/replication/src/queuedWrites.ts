@@ -1,6 +1,7 @@
 import { logger } from '@routier/core/utilities';
 import { HttpStatusError } from './httpUtils';
 import { conflictOf, runWithOnError, statusOf, type ActionKit } from './requestFailures';
+import { supersededMeta } from './supersededOpIds';
 import { emitEvent, type SwrRequestError, type SyncEvent } from './syncHooks';
 import type { UnsyncedFlushUnit, UnsyncedQueue } from './UnsyncedQueue';
 
@@ -67,6 +68,7 @@ export const bodyForUnits = (units: UnsyncedFlushUnit[]): string => {
                 updates: updates.map(unit => unit.opId ?? ''),
                 removes: removes.map(unit => unit.opId ?? ''),
             },
+            ...supersededMeta(units.flatMap(unit => unit.supersededOpIds)),
         },
     });
 };

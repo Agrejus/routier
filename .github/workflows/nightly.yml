@@ -1,0 +1,96 @@
+name: Nightly
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+env:
+  ROUTIER_LOG_LEVEL: silent
+
+jobs:
+  properties:
+    name: Property tests at 10,000 runs
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Cache TLA+ tools
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/routier-formal
+          key: routier-formal-${{ hashFiles('tooling/formal/src/tools.ts') }}
+
+      - name: Property and model tests
+        run: npm run test:properties:nightly
+
+  models:
+    name: TLA+ models, large configs
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Cache TLA+ tools
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/routier-formal
+          key: routier-formal-${{ hashFiles('tooling/formal/src/tools.ts') }}
+
+      - name: Check large models
+        run: npm run formal:tlc:large
+
+  fuzz:
+    name: Fuzz the parser and the transfer decoder
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      ROUTIER_FUZZ_DIR: ${{ github.workspace }}/.fuzz
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Restore fuzz corpus
+        uses: actions/cache@v4
+        with:
+          path: .fuzz
+          key: routier-fuzz-${{ github.run_id }}
+          restore-keys: routier-fuzz-
+
+      - name: Fuzz
+        run: npm run fuzz:nightly
+
+      - name: Upload findings
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-findings
+          path: .fuzz/*/findings
+          if-no-files-found: ignore

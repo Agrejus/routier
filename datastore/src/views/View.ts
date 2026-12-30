@@ -249,7 +249,7 @@ export class View<TEntity extends {}, TStore = unknown> extends CollectionBase<T
 
                     // Automatically save the view, behind the per-backend queue so two views
                     // reacting to the same change do not collide on the write lock.
-                    const written = serializeWrite(dependencies.plugin, () => new Promise<void>(resolve => persist({
+                    const written = serializeWrite(dependencies.plugin, () => this.isDisposed ? Promise.resolve() : new Promise<void>(resolve => persist({
                         id: uuid(8),
                         operation,
                         schemas: this.dependencies.schemas,

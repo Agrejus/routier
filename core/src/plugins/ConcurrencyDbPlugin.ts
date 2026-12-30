@@ -3,7 +3,8 @@ import { OptimisticConcurrencyError } from "../errors";
 import { DbPluginBulkPersistEvent, DbPluginEvent, DbPluginQueryEvent, EntityUpdateInfo, IDbPlugin, ITranslatedValue } from ".";
 import { Query } from "./query/Query";
 import { PluginEventCallbackPartialResult, PluginEventCallbackResult } from "../results";
-import { CompiledSchema, IdType, InferType, PropertyInfo, SchemaId, SchemaTypes } from "../schema";
+import { CompiledSchema, EtagValue, IdType, InferType, PropertyInfo, SchemaId, SchemaTypes } from "../schema";
+import { cryptoId } from "../utilities/cryptoId";
 
 /**
  * Optimistic concurrency as a wrapper plugin — the whole opt-in is one wrap:
@@ -19,10 +20,13 @@ import { CompiledSchema, IdType, InferType, PropertyInfo, SchemaId, SchemaTypes 
  * Nothing is declared on the collection builder. A schema that declares `.etag()` is guarded
  * by that etag and gets no hidden column. Otherwise the plugin
  * maintains a hidden `__version` column in the SAME tables/records as the data, entirely
- * below the entity surface. Rows start at version 1; every update is applied ONLY IF the
- * stored version still matches what this store last read (and bumps it); a stale write
- * rejects the save with `OptimisticConcurrencyError` naming the rows instead of silently
- * overwriting another writer. Recovery is always: re-read, reapply, save again.
+ * below the entity surface. Every add and every update writes a fresh random token: a
+ * 21-character string from `crypto.getRandomValues`, so a row never holds the same token
+ * twice. Every update is applied ONLY IF the stored token still equals what this store last
+ * read; a stale write rejects the save with `OptimisticConcurrencyError` naming the rows
+ * instead of silently overwriting another writer. Recovery is always: re-read, reapply,
+ * save again. Numeric versions written by earlier releases still match by equality until
+ * the row's next write replaces them with a token.
  *
  * ## How the hidden column exists without schema changes
  *
@@ -52,8 +56,9 @@ import { CompiledSchema, IdType, InferType, PropertyInfo, SchemaId, SchemaTypes 
  * `EntityUpdateInfo.concurrency` contract — memory, file-system, sqlite and postgresql
  * enforce it (see specs/optimistic-concurrency.md for the not-yet list). Existing SQL
  * tables created before the wrapper was adopted lack the column and need
- * `ALTER TABLE ... ADD COLUMN "__version" <number type>` — new tables get it from the
- * augmented DDL automatically.
+ * `ALTER TABLE ... ADD COLUMN "__version" <text type>` — new tables get it from the
+ * augmented DDL automatically. PostgreSQL and MySQL tables whose `__version` column is
+ * still numeric are refused with an error naming the `ALTER` that converts it to text.
  */
 export class ConcurrencyDbPlugin implements IDbPlugin {
 
@@ -62,8 +67,7 @@ export class ConcurrencyDbPlugin implements IDbPlugin {
     private readonly plugin: IDbPlugin;
     /** Augmented schema views, one per schema — identity matters, so they are cached. */
     private readonly augmentedSchemas = new Map<SchemaId, CompiledSchema<any>>();
-    /** collectionName -> rowId -> the version this store last observed for the row. */
-    private readonly observedVersions = new Map<string, Map<IdType, number>>();
+    private readonly observedVersions = new Map<string, Map<IdType, EtagValue>>();
 
     constructor(plugin: IDbPlugin) {
         this.plugin = plugin;
@@ -120,7 +124,7 @@ export class ConcurrencyDbPlugin implements IDbPlugin {
             const adds = changes.adds;
 
             for (let i = 0; i < adds.length; i++) {
-                (adds[i] as Record<string, unknown>)[ConcurrencyDbPlugin.VERSION_COLUMN] = 1;
+                (adds[i] as Record<string, unknown>)[ConcurrencyDbPlugin.VERSION_COLUMN] = cryptoId();
             }
 
             const updates = changes.updates;
@@ -130,22 +134,15 @@ export class ConcurrencyDbPlugin implements IDbPlugin {
                 const entity = update.entity as Record<string, unknown>;
                 const id = schema.getId(update.entity as InferType<{}>);
                 const expected = versions.get(id);
-                // An EMPTY delta means "write the whole entity" (the plugins' fallback);
-                // adding the column would silently narrow the write to the token alone.
+                const token = cryptoId();
                 const deltaCarriesColumns = Object.keys(update.delta as Record<string, unknown>).length > 0;
 
-                if (typeof expected === "number") {
-                    entity[ConcurrencyDbPlugin.VERSION_COLUMN] = expected + 1;
-                    if (deltaCarriesColumns) {
-                        (update.delta as Record<string, unknown>)[ConcurrencyDbPlugin.VERSION_COLUMN] = expected + 1;
-                    }
+                entity[ConcurrencyDbPlugin.VERSION_COLUMN] = token;
+                if (deltaCarriesColumns) {
+                    (update.delta as Record<string, unknown>)[ConcurrencyDbPlugin.VERSION_COLUMN] = token;
+                }
+                if (expected !== undefined) {
                     update.concurrency = { column: ConcurrencyDbPlugin.VERSION_COLUMN, expected };
-                } else {
-                    // Never observed through this store — initialize the token, unchecked.
-                    entity[ConcurrencyDbPlugin.VERSION_COLUMN] = 1;
-                    if (deltaCarriesColumns) {
-                        (update.delta as Record<string, unknown>)[ConcurrencyDbPlugin.VERSION_COLUMN] = 1;
-                    }
                 }
             }
         }
@@ -203,7 +200,7 @@ export class ConcurrencyDbPlugin implements IDbPlugin {
         let versions = this.observedVersions.get(collectionName);
 
         if (versions == null) {
-            versions = new Map<IdType, number>();
+            versions = new Map<IdType, EtagValue>();
             this.observedVersions.set(collectionName, versions);
         }
 
@@ -238,7 +235,7 @@ export class ConcurrencyDbPlugin implements IDbPlugin {
             const record = row as Record<string, unknown>;
             const version = record[ConcurrencyDbPlugin.VERSION_COLUMN];
 
-            if (typeof version === "number") {
+            if (typeof version === "number" || typeof version === "string") {
                 try {
                     versions.set(schema.getId(record as InferType<{}>), version);
                 } catch {
@@ -298,7 +295,7 @@ export class ConcurrencyDbPlugin implements IDbPlugin {
         const synthetic = {
             name: ConcurrencyDbPlugin.VERSION_COLUMN,
             parent: null,
-            type: SchemaTypes.Number,
+            type: SchemaTypes.String,
             isKey: false,
             isIdentity: false,
             isDistinct: false,

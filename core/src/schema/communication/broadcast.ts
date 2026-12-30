@@ -1,4 +1,3 @@
-import { now } from "../../performance";
 import { Branded, uuid } from "../../utilities";
 import { CompiledSchemaCore, ISchemaSubscription, SchemaId, SubscriptionChanges } from "../types";
 
@@ -25,6 +24,11 @@ export type SchemaSubscriptionOptions = {
 };
 
 const registry: Record<string, SchemaChannel<unknown>> = {};
+
+const epochNow = (): number =>
+    typeof performance !== "undefined" && typeof performance.timeOrigin === "number" && typeof performance.now === "function"
+        ? performance.timeOrigin + performance.now()
+        : Date.now();
 
 /**
  * Channels are scoped by schema AND database: two databases holding the same schema must not
@@ -205,7 +209,7 @@ export class SchemaSubscription<T extends {}> implements ISchemaSubscription<T> 
     private isDisposed: boolean = false;
 
     constructor(schema: CompiledSchemaCore<T>, signal?: AbortSignal, scope?: string, options?: SchemaSubscriptionOptions) {
-        this.createdAt = now();
+        this.createdAt = epochNow();
         this.id = uuid(8) as BroadcastChannelReceiverId;
         this.schema = schema;
         this.scope = scope;
@@ -261,7 +265,7 @@ export class SchemaSubscription<T extends {}> implements ISchemaSubscription<T> 
         // can't happen
         regisry.sender.send({
             data: preprocessedChanges,
-            timestamp: now()
+            timestamp: epochNow()
         });
     }
 

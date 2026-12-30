@@ -27,6 +27,7 @@ import { Result } from '@routier/core/results';
 import { logger, uuid, uuidv4 } from '@routier/core/utilities';
 import { mergeUpdatePayloads } from './swrUtils';
 import { KeyedMutex } from './httpUtils';
+import { inheritedOpIds, supersededByWinner } from './supersededOpIds';
 
 const UNSYNCED_COLLECTION_NAME = '_routier_unsynced' as const;
 const ROW_ID_DELIMITER = '\u0000';
@@ -56,6 +57,7 @@ export type QueuedChange = {
     opId?: string;
     /** Enqueue order, stamped at enqueue; confirming this change retires older ones. */
     seq?: number;
+    supersededOpIds?: string[];
     /**
      * For updates: the trimmed body to send (key fields + changed fields). `null`/absent means
      * send the whole entity. Computed by the caller, which has the schema and the delta.
@@ -70,6 +72,10 @@ export type QueuedChange = {
 
 function rowIdOf(collectionName: string, kind: QueuedChangeKind, recordIdsJson: string): string {
     return `${collectionName}${ROW_ID_DELIMITER}${kind}${ROW_ID_DELIMITER}${recordIdsJson}`;
+}
+
+function entityKeyOf(row: { collectionName: string; recordIds: string }): string {
+    return `${row.collectionName}${ROW_ID_DELIMITER}${row.recordIds}`;
 }
 
 const unsyncedQueueSchema = s
@@ -98,6 +104,7 @@ const unsyncedQueueSchema = s
         payloadJson: s.string().optional(),
         /** For updates: JSON of the changed fields' values before the first queued edit. Never sent. */
         baseJson: s.string().optional(),
+        supersededOpIds: s.string().optional(),
     })
     .compile();
 
@@ -105,6 +112,32 @@ const unsyncedQueueSchema = s
 type UnsyncedQueueSchemaRoot = InferRoot<typeof unsyncedQueueSchema>;
 
 export type UnsyncedQueueRow = InferType<typeof unsyncedQueueSchema>;
+
+export type UnsyncedQueueStep = 'Enqueue' | 'Confirm' | 'RecordFailure' | 'DeadLetter' | 'Revive';
+
+export type UnsyncedQueueObserver = (step: UnsyncedQueueStep, rows: UnsyncedQueueRow[]) => void;
+
+function newestSeqByEntity(rows: UnsyncedQueueRow[]): Map<string, number> {
+    const newest = new Map<string, number>();
+
+    for (const row of rows) {
+        if (row.seq == null) continue;
+        const key = entityKeyOf(row);
+        newest.set(key, Math.max(newest.get(key) ?? row.seq, row.seq));
+    }
+
+    return newest;
+}
+
+function isRetiredBy(confirmedSeqByEntity: Map<string, number>, row: UnsyncedQueueRow): boolean {
+    const confirmedSeq = confirmedSeqByEntity.get(entityKeyOf(row));
+    return confirmedSeq != null && (row.seq ?? Number.NEGATIVE_INFINITY) <= confirmedSeq;
+}
+
+function retiredRows(confirmed: UnsyncedQueueRow[], candidates: UnsyncedQueueRow[]): UnsyncedQueueRow[] {
+    const confirmedSeqByEntity = newestSeqByEntity(confirmed);
+    return candidates.filter((row) => isRetiredBy(confirmedSeqByEntity, row));
+}
 
 /** One coalesced per-entity change: the unit of flush isolation and dead-lettering. */
 export interface UnsyncedFlushUnit {
@@ -116,6 +149,7 @@ export interface UnsyncedFlushUnit {
     /** What actually goes in the request body — trimmed for updates, the entity otherwise. */
     payload: unknown;
     opId: string | null;
+    supersededOpIds: string[];
     /** The changed fields' values before the edit, for a conflict resolver. Empty when unknown. */
     base: Record<string, unknown>;
 }
@@ -220,9 +254,17 @@ export class UnsyncedQueue {
     private readonly store: IDbPlugin;
     /** Makes read-classify-write queue mutations atomic within this queue instance. */
     private readonly mutationMutex = new KeyedMutex();
+    private readonly observer: UnsyncedQueueObserver | undefined;
 
-    constructor(plugin: IDbPlugin) {
+    constructor(plugin: IDbPlugin, observer?: UnsyncedQueueObserver) {
         this.store = plugin;
+        this.observer = observer;
+    }
+
+    private observed(step: UnsyncedQueueStep, work: Promise<void>): Promise<void> {
+        const observer = this.observer;
+
+        return observer == null ? work : work.then(() => this.allRows()).then((rows) => observer(step, rows));
     }
 
     /**
@@ -266,7 +308,7 @@ export class UnsyncedQueue {
             };
         });
 
-        return this.persistToStore({ collectionName, adds, removeRowIds: [] });
+        return this.observed('Enqueue', this.persistToStore({ collectionName, adds, removeRowIds: [] }));
     }
 
     /**
@@ -373,6 +415,15 @@ export class UnsyncedQueue {
         });
     }
 
+    async hasNewerChange(rows: UnsyncedQueueRow[]): Promise<boolean> {
+        const sentSeqByEntity = newestSeqByEntity(rows);
+
+        return (await this.allRows()).some((row) => {
+            const sentSeq = sentSeqByEntity.get(entityKeyOf(row));
+            return sentSeq != null && (row.seq ?? Number.NEGATIVE_INFINITY) > sentSeq;
+        });
+    }
+
     getDeadIdKeys(collectionName: string): Promise<Set<string>> {
         return this.allRows().then((rows) => new Set(rows.filter((row) => row.collectionName === collectionName && isDead(row)).map((row) => row.recordIds)));
     }
@@ -410,11 +461,13 @@ export class UnsyncedQueue {
     getUnsyncedEntitiesForFlush(collectionName: string): Promise<UnsyncedFlushPayload> {
         return this.allRows().then((rows) => {
             const byEntity = new Map<string, UnsyncedQueueRow[]>();
+            const deadByEntity = new Map<string, UnsyncedQueueRow[]>();
             for (const row of rows) {
-                if (row.collectionName !== collectionName || isDead(row)) continue;
-                const group = byEntity.get(row.recordIds) ?? [];
+                if (row.collectionName !== collectionName) continue;
+                const target = isDead(row) ? deadByEntity : byEntity;
+                const group = target.get(row.recordIds) ?? [];
                 group.push(row);
-                byEntity.set(row.recordIds, group);
+                target.set(row.recordIds, group);
             }
 
             const payload: UnsyncedFlushPayload = {
@@ -434,7 +487,8 @@ export class UnsyncedQueue {
                 }
 
                 const { kind, entity, payload: wirePayload, base, winner } = coalesced;
-                const unit: UnsyncedFlushUnit = { rows: group, kind, entity, payload: wirePayload, opId: winner.opId ?? null, base };
+                const retiredDead = retiredRows(group, deadByEntity.get(winner.recordIds) ?? []);
+                const unit: UnsyncedFlushUnit = { rows: group, kind, entity, payload: wirePayload, opId: winner.opId ?? null, supersededOpIds: supersededByWinner(group, winner, retiredDead), base };
                 payload.units.push(unit);
                 payload.rows.push(...group);
 
@@ -466,12 +520,16 @@ export class UnsyncedQueue {
         for (const row of rows) {
             flushedRevisions.set(row.id, row.revision);
         }
+        const confirmedSeqByEntity = newestSeqByEntity(rows);
 
         const current = await this.allRows();
         const removeRowIds: string[] = [];
 
         for (const row of current) {
-            if (!flushedRevisions.has(row.id)) continue;
+            if (!flushedRevisions.has(row.id)) {
+                if (isRetiredBy(confirmedSeqByEntity, row)) removeRowIds.push(row.id);
+                continue;
+            }
 
             const flushedRevision = flushedRevisions.get(row.id);
             if (flushedRevision != null && row.revision != null && flushedRevision !== row.revision) {
@@ -481,7 +539,7 @@ export class UnsyncedQueue {
             removeRowIds.push(row.id);
         }
 
-        return this.persistToStore({ collectionName: '', adds: [], removeRowIds });
+        return this.observed('Confirm', this.persistToStore({ collectionName: '', adds: [], removeRowIds }));
     }
 
     /**
@@ -491,12 +549,12 @@ export class UnsyncedQueue {
     async deadLetter(rows: UnsyncedQueueRow[]): Promise<UnsyncedQueueRow[]> {
         const unchanged = await this.unchangedSince(rows);
 
-        await this.persistToStore({
+        await this.observed('DeadLetter', this.persistToStore({
             collectionName: '',
             adds: [],
             removeRowIds: [],
             replacements: unchanged.map((row) => ({ ...row, status: 'dead' })),
-        });
+        }));
 
         return unchanged;
     }
@@ -505,12 +563,12 @@ export class UnsyncedQueue {
         const dead = rows.filter(isDead);
         if (dead.length === 0) return 0;
 
-        await this.persistToStore({
+        await this.observed('Revive', this.persistToStore({
             collectionName: '',
             adds: [],
             removeRowIds: [],
             replacements: dead.map((row) => ({ ...row, status: 'pending', attempts: 0 })),
-        });
+        }));
 
         return dead.length;
     }
@@ -519,12 +577,12 @@ export class UnsyncedQueue {
     async recordFailedAttempt(rows: UnsyncedQueueRow[]): Promise<void> {
         const unchanged = await this.unchangedSince(rows);
 
-        await this.persistToStore({
+        await this.observed('RecordFailure', this.persistToStore({
             collectionName: '',
             adds: [],
             removeRowIds: [],
             replacements: unchanged.map((row) => ({ ...row, attempts: (row.attempts ?? 0) + 1 })),
-        });
+        }));
     }
 
     private async unchangedSince(rows: UnsyncedQueueRow[]): Promise<UnsyncedQueueRow[]> {
@@ -592,9 +650,9 @@ export class UnsyncedQueue {
         replacements?: UnsyncedQueueRow[];
     }): Promise<void> {
         const { collectionName, adds, removeRowIds, replacements = [] } = op;
-        const existingIds = adds.length === 0
-            ? new Set<string>()
-            : new Set((await this.allRows()).map((row) => row.id));
+        const existingById = adds.length === 0
+            ? new Map<string, UnsyncedQueueRow>()
+            : new Map((await this.allRows()).map((row) => [row.id, row]));
 
         // Keep only the newest candidate for a repeated (collection, kind, entity) key in this
         // call. Durable stores reject duplicate inserts even when an in-memory store upserts.
@@ -614,14 +672,15 @@ export class UnsyncedQueue {
                 seq: add.seq,
                 payloadJson: add.payloadJson,
                 baseJson: add.baseJson,
+                supersededOpIds: inheritedOpIds(existingById.get(id), add.opId),
             });
         }
         const candidates = [...candidatesById.values()];
 
         const operation = new BulkPersistChanges();
         const changes = operation.resolve(unsyncedQueueSchema.id);
-        changes.adds = candidates.filter((row) => !existingIds.has(row.id)) as never[];
-        const overwritten = candidates.filter((row) => existingIds.has(row.id));
+        changes.adds = candidates.filter((row) => !existingById.has(row.id)) as never[];
+        const overwritten = candidates.filter((row) => existingById.has(row.id));
         // Replacements (dead-letter, attempt bumps) and re-enqueues go out as UPDATES, not adds.
         //
         // They used to ride as adds, which worked only because MemoryDataCollection.add is an

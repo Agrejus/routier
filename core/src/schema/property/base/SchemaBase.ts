@@ -71,7 +71,7 @@ export abstract class SchemaBase<T extends any, TModifiers extends SchemaModifie
     type: SchemaTypes;
     functionBody: FunctionBody<any, T> | null;
     private _schemaBase = true;
-    readonly literals: T[] = [];
+    readonly literals: T[];
 
     constructor(entity?: SchemaBase<T, TModifiers>, literals?: T[]) {
 
@@ -99,10 +99,9 @@ export abstract class SchemaBase<T extends any, TModifiers extends SchemaModifie
             this.isDistinct = entity.isDistinct;
             this.isEtag = entity.isEtag;
             this.etagComparator = entity.etagComparator;
+            this.foreignKeyDefinition = entity.foreignKeyDefinition;
         }
 
-        if (literals) {
-            this.literals = literals;
-        }
+        this.literals = literals ?? entity?.literals ?? [];
     }
 }

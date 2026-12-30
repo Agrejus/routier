@@ -128,6 +128,8 @@ With `postOnPersist: false`, saves remain local until the next flush. Without `a
 
 Queued operations have IDs in `meta.opIds`. A request can reach the server even if its response never reaches the client, so the client may replay it. The server should record operation IDs and make replays idempotent. Do not rely on “the browser only sent this once.”
 
+A request that timed out can also reach the server after a newer change to the same row. So each change lists, in `meta.supersededOpIds`, the IDs of the older changes it replaces. The server should record those IDs as seen too, before it applies the request. Then the late request is a replay and is dropped, instead of undoing the newer change.
+
 ## Server contract
 
 `HttpDbPlugin` and `HttpSwrDbPlugin` use one URL per collection.
@@ -162,12 +164,13 @@ The default POST body is:
       "adds": ["operation-1"],
       "updates": ["operation-2"],
       "removes": ["operation-3"]
-    }
+    },
+    "supersededOpIds": ["operation-0"]
   }
 }
 ```
 
-Updates contain key fields plus changed fields. When the schema declares an `.etag()`, an update also carries the etag the edit was based on, so the server can refuse a stale edit with `409`; it should apply the changed fields onto its stored row. Operation-ID arrays are parallel to the corresponding operation arrays. A server may ignore `meta`, but replay safety is stronger when it deduplicates these IDs.
+Updates contain key fields plus changed fields. When the schema declares an `.etag()`, an update also carries the etag the edit was based on, so the server can refuse a stale edit with `409`; it should apply the changed fields onto its stored row. Operation-ID arrays are parallel to the corresponding operation arrays. `supersededOpIds` appears only when a change replaces an older one that was not confirmed, including one the client gave up on as a dead letter. It holds up to 64 IDs per change. Record them as seen in the same transaction that applies the request. A server may ignore `meta`, but replay safety is stronger when it deduplicates these IDs.
 
 Return canonical saved entities when the server assigns IDs, versions, normalized values, or timestamps, then adapt them with `translatePersistResponse`.
 
@@ -307,7 +310,7 @@ Use throttling and request failure injection rather than relying only on `naviga
 - [ ] Durable local store selected for every offline-required collection
 - [ ] Durable, separate unsynced queue configured
 - [ ] Client-generated or correctly reconciled identities
-- [ ] Server deduplicates `meta.opIds`
+- [ ] Server deduplicates `meta.opIds` and records `meta.supersededOpIds` as seen
 - [ ] Authentication refresh returns the correct retry signal
 - [ ] Tenant authorization enforced remotely and cache names isolated locally
 - [ ] Conflict and dead-letter UX defined

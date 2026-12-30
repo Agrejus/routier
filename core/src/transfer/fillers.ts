@@ -21,6 +21,8 @@ export interface ColumnFiller {
 
 const NULL_BYTES = nullByteLength(CHUNK_ROWS);
 
+const MAX_EPOCH = 8.64e15;
+
 /**
  * Epoch milliseconds for any shape an engine returns a date in, or `null` for anything else.
  *
@@ -36,7 +38,7 @@ const toEpoch = (value: unknown): number | null => {
     }
 
     if (typeof value === 'number') {
-        return Number.isFinite(value) ? value : null;
+        return Math.abs(value) <= MAX_EPOCH ? value : null;
     }
 
     if (typeof value !== 'string') {
